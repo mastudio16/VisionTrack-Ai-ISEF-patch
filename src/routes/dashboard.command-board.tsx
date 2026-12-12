@@ -4,6 +4,7 @@ import { Lock, Send } from "lucide-react";
 import { Panel, inputClass, Btn } from "@/components/vt/ui";
 import { useLang } from "@/lib/i18n";
 import { useVT, type Agency, type TaskCol } from "@/lib/store";
+import { useVisionSession } from "@/lib/visionSession";
 
 export const Route = createFileRoute("/dashboard/command-board")({
   staticData: { sitemap: false },
@@ -23,7 +24,15 @@ export const Route = createFileRoute("/dashboard/command-board")({
 function Board() {
   const { t, lang } = useLang();
   const { tasks, moveTask } = useVT();
+  const visionEvents = useVisionSession((state) => state.events);
+  const updateVisionEvent = useVisionSession((state) => state.updateEventStatus);
   const [drag, setDrag] = useState<string | null>(null);
+  const [visionFilter, setVisionFilter] = useState<"ALL" | "BIOMETRIC MATCH" | "VEHICLE" | "DEVICE">("ALL");
+  const shownVisionEvents = visionEvents.filter((event) => {
+    if (visionFilter === "ALL") return true;
+    if (visionFilter === "BIOMETRIC MATCH") return event.category === "FACE";
+    return event.category === visionFilter;
+  });
   const AG: Record<Agency, string> = { police: t("Police", "الشرطة"), traffic: t("Traffic", "المرور"), ambulance: t("Ambulance", "الإسعاف"), prosecution: t("Prosecution", "النيابة") };
   const cols: { k: TaskCol; l: string }[] = [{ k: "todo", l: t("To do", "قيد الانتظار") }, { k: "doing", l: t("In progress", "قيد التنفيذ") }, { k: "done", l: t("Done", "منجزة") }];
   const order: TaskCol[] = ["todo", "doing", "done"];
@@ -37,6 +46,40 @@ function Board() {
   return (
     <div className="space-y-4 p-4 sm:p-6">
       <h1 className="text-2xl font-bold">{t("Multi-agency command board", "لوحة التنسيق بين الجهات")}</h1>
+      <Panel title={t("Live camera-session detections · local demo data", "اكتشافات جلسة الكاميرا · بيانات عرض محلية")} right={<span className="font-mono text-[10px] text-muted-foreground">{visionEvents.length} EVENTS</span>}>
+        <div className="flex flex-wrap gap-2 border-b border-border p-3">
+          {(["ALL", "BIOMETRIC MATCH", "VEHICLE", "DEVICE"] as const).map((filter) => (
+            <button key={filter} onClick={() => setVisionFilter(filter)} className={`border px-2 py-1 font-mono text-[10px] ${visionFilter === filter ? "border-primary/50 bg-primary/10 text-primary" : "border-border text-muted-foreground"}`}>
+              {filter === "ALL" ? t("ALL", "الكل")
+                : filter === "BIOMETRIC MATCH" ? t("BIOMETRIC MATCH", "تشابه بصري")
+                  : filter === "VEHICLE" ? t("VEHICLE", "مركبة") : t("DEVICE", "جهاز")}
+            </button>
+          ))}
+        </div>
+        <ul className="max-h-72 divide-y divide-border overflow-y-auto" aria-live="polite">
+          {shownVisionEvents.length ? shownVisionEvents.map((event) => (
+            <li key={event.id} className="flex items-center gap-3 px-3 py-2.5">
+              {event.snapshot
+                ? <img src={event.snapshot} alt="" className="h-10 w-10 shrink-0 border border-border object-cover" />
+                : <span className="grid h-10 w-10 shrink-0 place-items-center border border-border font-mono text-[9px] text-primary">{event.category.slice(0, 3)}</span>}
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm">{event.label}</div>
+                <div dir="ltr" className="font-mono text-[10px] text-muted-foreground">
+                  {event.category} · {new Date(event.timestamp).toLocaleString()} · {event.confidence.toFixed(1)}% · {event.profileId ?? "LOCAL"}
+                </div>
+              </div>
+              <span className={`border px-2 py-0.5 font-mono text-[9px] uppercase ${event.status === "CONFIRMED" ? "border-success/50 text-success" : event.status === "FLAGGED" ? "border-warning/50 text-warning" : "border-border text-muted-foreground"}`}>
+                {event.status}
+              </span>
+              {event.status !== "ARCHIVED" && (
+                <button onClick={() => updateVisionEvent(event.id, "ARCHIVED")} className="font-mono text-[9px] text-muted-foreground hover:text-primary">
+                  {t("ARCHIVE", "أرشفة")}
+                </button>
+              )}
+            </li>
+          )) : <li className="p-5 text-center text-xs text-muted-foreground">{t("No camera-session detections yet. Start Camera Detection to populate this feed.", "لا توجد اكتشافات بعد. ابدأ كشف الكاميرا لعرض النتائج هنا.")}</li>}
+        </ul>
+      </Panel>
       <div className="grid gap-4 md:grid-cols-3">
         {cols.map((c) => (
           <div key={c.k} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) moveTask(drag, c.k); setDrag(null); }}>

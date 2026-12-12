@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Menu, X } from "lucide-react";
@@ -11,6 +11,8 @@ import { useAuth } from "@/lib/auth";
 export function Navbar() {
   const { t, lang, setLang } = useLang();
   const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [open, setOpen] = useState(false);
   const links = [
     { to: "/", label: t("Overview", "نظرة عامة") },
@@ -22,6 +24,8 @@ export function Navbar() {
     { to: "/registry", label: t("Registry", "السجل الآمن") },
     { to: "/security", label: t("Security", "الأمان") },
   ] as const;
+  const currentLink = links.find((link) => pathname === link.to || (link.to !== "/" && pathname.startsWith(`${link.to}/`)))
+    ?? links.find((link) => link.to === (pathname.startsWith("/dashboard") ? "/dashboard" : pathname.startsWith("/our-devices") ? "/devices" : "/"));
   return (
     <>
     <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md">
@@ -43,20 +47,36 @@ export function Navbar() {
             <span className="relative flex h-2 w-2"><span className="absolute inset-0 rounded-full bg-success animate-ping-soft" /><span className="relative h-2 w-2 rounded-full bg-success" /></span>
             {t("System Online", "النظام متصل")}
           </div>
+          <select
+            aria-label={t("Navigate to page", "الانتقال إلى صفحة")}
+            value={currentLink?.to ?? "/"}
+            onChange={(event) => {
+              const target = event.target.value;
+              if (target === "/login") void navigate({ to: "/login" });
+              else {
+                const link = links.find((item) => item.to === target);
+                if (link) void navigate({ to: link.to });
+              }
+            }}
+            className="h-8 min-w-0 max-w-[132px] flex-1 border border-border bg-card px-1.5 font-mono text-[9px] uppercase xl:hidden"
+          >
+            {links.map((link) => <option key={link.to} value={link.to}>{link.label}</option>)}
+            {!user && <option value="/login">{t("Sign in", "تسجيل الدخول")}</option>}
+          </select>
           {user ? (
-            <button onClick={() => void logout()} className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap inline-flex items-center justify-center px-3.5 py-1.5`}>
+            <button onClick={() => void logout()} className={`${btnClass("outline", "sm")} hidden shrink-0 whitespace-nowrap items-center justify-center px-3.5 py-1.5 xl:inline-flex`}>
               {t("Sign out", "تسجيل الخروج")}
             </button>
           ) : (
-            <Link to="/login" className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap inline-flex items-center justify-center px-3.5 py-1.5`}>
+            <Link to="/login" className={`${btnClass("outline", "sm")} hidden shrink-0 whitespace-nowrap items-center justify-center px-3.5 py-1.5 xl:inline-flex`}>
               {t("Sign in", "تسجيل الدخول")}
             </Link>
           )}
-          <NoteBell />
+          <div className="hidden xl:block"><NoteBell /></div>
           <button onClick={() => setLang(lang === "en" ? "ar" : "en")} className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap px-3 py-1.5`} aria-label="Toggle language">
             {lang === "en" ? "عربي" : "EN"}
           </button>
-          <button className="grid h-11 w-11 shrink-0 place-items-center xl:hidden" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>
+          <button className="hidden h-11 w-11 shrink-0 place-items-center sm:grid xl:hidden" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>
             {open ? <X /> : <Menu />}
           </button>
         </div>

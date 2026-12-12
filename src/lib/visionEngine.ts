@@ -1,7 +1,12 @@
 import type * as FaceApiTypes from "@vladmandic/face-api";
+import * as cocoSsd from "@tensorflow-models/coco-ssd";
+import * as tf from "@tensorflow/tfjs";
 
 export type ProgressCallback = (step: string, progress: number) => void;
 
+export type LiveFaceLandmarks = FaceApiTypes.WithFaceLandmarks<
+  FaceApiTypes.WithFaceDetection<{}>
+>;
 export type IndexedDescriptor = {
   profileId: string;
   profileName: string;
@@ -11,14 +16,129 @@ export type IndexedDescriptor = {
 };
 
 export type LiveFace = FaceApiTypes.WithFaceDescriptor<
-  FaceApiTypes.WithFaceLandmarks<
-    FaceApiTypes.WithFaceDetection<{}>
-  >
+  LiveFaceLandmarks
 >;
+
+export type HandPoint = { x: number; y: number; z: number };
+export type LiveHand = {
+  landmarks: HandPoint[];
+  handedness: string;
+  confidence: number;
+  gesture: string;
+};
+export type LiveObject = {
+  bbox: { x: number; y: number; width: number; height: number };
+  className: string;
+  score: number;
+};
+export type VisionEngineStatus = {
+  faceReady: boolean;
+  handReady: boolean;
+  objectReady: boolean;
+  backend: string;
+  warnings: string[];
+};
+
+export type VisionInput = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement;
+
+function getInputDimensions(input: VisionInput | ImageData) {
+  if (input instanceof ImageData) return { width: input.width, height: input.height };
+  if (input instanceof HTMLVideoElement) return { width: input.videoWidth, height: input.videoHeight };
+  if (input instanceof HTMLImageElement) return { width: input.naturalWidth, height: input.naturalHeight };
+  return { width: input.width, height: input.height };
+}
+
+type HandWorkerResponse =
+  | { type: "ready"; delegate: string }
+  | { type: "init-error"; message: string }
+  | { type: "hands"; id: number; delegate: string; hands: Array<Omit<LiveHand, "gesture">> }
+  | { type: "frame-error"; id: number; message: string };
 
 let faceapi: typeof FaceApiTypes | null = null;
 let initPromise: Promise<void> | null = null;
 let descriptorBank: IndexedDescriptor[] = [];
+let cocoModel: cocoSsd.ObjectDetection | null = null;
+let faceInputCanvas: HTMLCanvasElement | null = null;
+let objectInputCanvas: HTMLCanvasElement | null = null;
+let descriptorDbPromise: Promise<IDBDatabase> | null = null;
+let handWorker: Worker | null = null;
+let handWorkerPromise: Promise<void> | null = null;
+let handDelegate = "CPU";
+let nextHandRequestId = 0;
+const pendingHandRequests = new Map<number, {
+  resolve: (hands: Array<Omit<LiveHand, "gesture">>) => void;
+  reject: (error: Error) => void;
+}>();
+const visionStatus: VisionEngineStatus = {
+  faceReady: false,
+  handReady: false,
+  objectReady: false,
+  backend: "LOADING",
+  warnings: [],
+};
+
+function setBackend(runtime: { setBackend: (name: string) => Promise<boolean>; ready: () => Promise<void> }) {
+  return runtime.setBackend("webgl")
+    .catch(() => false)
+    .then(async (webglReady) => {
+      if (!webglReady && !(await runtime.setBackend("cpu"))) {
+        throw new Error("TensorFlow.js could not initialize WebGL or CPU backends");
+      }
+      await runtime.ready();
+      return webglReady ? "WEBGL" : "CPU";
+    });
+}
+
+function verifyLocalAsset(path: string) {
+  return fetch(path, { method: "HEAD", cache: "no-store" }).then((response) => {
+    if (!response.ok) throw new Error(`Local model asset unavailable: ${path} (${response.status})`);
+  });
+}
+
+function initHandWorker() {
+  if (handWorkerPromise) return handWorkerPromise;
+  handWorker = new Worker(new URL("./visionWorker.js", import.meta.url), { type: "module", name: "vision-hand-landmarker" });
+  const activeWorker = handWorker;
+  handWorkerPromise = new Promise<void>((resolve, reject) => {
+    activeWorker.onmessage = (event: MessageEvent<HandWorkerResponse>) => {
+      const message = event.data;
+      if (message.type === "ready") {
+        handDelegate = message.delegate;
+        visionStatus.handReady = true;
+        resolve();
+      } else if (message.type === "init-error") {
+        visionStatus.warnings.push(message.message);
+        reject(new Error(message.message));
+      } else if (message.type === "hands" || message.type === "frame-error") {
+        const pending = pendingHandRequests.get(message.id);
+        if (!pending) return;
+        pendingHandRequests.delete(message.id);
+        if (message.type === "hands") pending.resolve(message.hands);
+        else pending.reject(new Error(message.message));
+      }
+    };
+    activeWorker.onerror = (event) => {
+      const error = new Error(event.message || "Hand detection worker failed");
+      visionStatus.warnings.push(error.message);
+      pendingHandRequests.forEach((request) => request.reject(error));
+      pendingHandRequests.clear();
+      reject(error);
+    };
+    activeWorker.postMessage({ type: "initialize" });
+  }).catch((error: unknown) => {
+    visionStatus.handReady = false;
+    visionStatus.warnings.push(error instanceof Error ? error.message : "Hand detector is unavailable");
+  });
+  return handWorkerPromise;
+}
+
+export function getVisionEngineStatus(): VisionEngineStatus {
+  return { ...visionStatus, warnings: [...visionStatus.warnings] };
+}
+
+export function getTensorCount() {
+  return tf.memory().numTensors;
+}
 
 export function euclideanDistance(a: Float32Array, b: Float32Array): number {
   let sum = 0;
@@ -38,7 +158,8 @@ export function visualSimilarity(distance: number): number {
 }
 
 function openCacheDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (descriptorDbPromise) return descriptorDbPromise;
+  descriptorDbPromise = new Promise((resolve, reject) => {
     const request = indexedDB.open("visiontrack-face-descriptors", 1);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains("descriptors")) {
@@ -48,6 +169,8 @@ function openCacheDb(): Promise<IDBDatabase> {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+  descriptorDbPromise.catch(() => { descriptorDbPromise = null; });
+  return descriptorDbPromise;
 }
 
 async function readCachedDescriptor(photoPath: string): Promise<number[] | null> {
@@ -79,40 +202,76 @@ async function writeCachedDescriptor(photoPath: string, descriptor: number[]) {
 }
 
 export async function initializeVisionEngine(onProgress: ProgressCallback): Promise<void> {
-  if (initPromise) return initPromise;
-  initPromise = (async () => {
-    faceapi = await import("@vladmandic/face-api");
-    const tfRuntime = faceapi.tf as unknown as {
-      setBackend?: (backend: string) => Promise<boolean>;
-      ready: () => Promise<void>;
-    };
-    try {
-      await tfRuntime.setBackend?.("webgl");
-    } catch {
-      await tfRuntime.setBackend?.("cpu");
-    }
-    await tfRuntime.ready();
+  if (!initPromise) {
+    initPromise = (async () => {
+      visionStatus.faceReady = false;
+      visionStatus.handReady = false;
+      visionStatus.objectReady = false;
+      visionStatus.backend = "INITIALIZING";
+      visionStatus.warnings = [];
+      faceapi = await import("@vladmandic/face-api");
 
-    onProgress("LOADING SSD_MOBILENETV1...", 20);
-    await faceapi.nets.ssdMobilenetv1.loadFromUri("/models");
-    onProgress("LOADING LANDMARK_68...", 55);
-    await faceapi.nets.faceLandmark68Net.loadFromUri("/models");
-    onProgress("LOADING RESNET_128D...", 85);
-    await faceapi.nets.faceRecognitionNet.loadFromUri("/models");
-    onProgress("WARMING UP WEBGL KERNEL...", 95);
+      const sharedBackend = await setBackend(tf);
+      const faceRuntime = faceapi.tf as unknown as {
+        setBackend: (backend: string) => Promise<boolean>;
+        ready: () => Promise<void>;
+      };
+      const faceBackend = await setBackend(faceRuntime);
+      visionStatus.backend = `TFJS ${sharedBackend} · FACE ${faceBackend}`;
 
-    const canvas = document.createElement("canvas");
-    canvas.width = 32;
-    canvas.height = 32;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.fillStyle = "#242424";
-      ctx.fillRect(0, 0, 32, 32);
-      await faceapi.detectAllFaces(canvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.28 }));
-    }
-    onProgress("VISION ENGINE READY", 100);
-  })();
-  return initPromise;
+      onProgress("LOADING SSD_MOBILENETV1...", 12);
+      await faceapi.nets.ssdMobilenetv1.loadFromUri("/models");
+      onProgress("LOADING LANDMARK_68...", 24);
+      await faceapi.nets.faceLandmark68Net.loadFromUri("/models");
+      onProgress("LOADING RESNET_128D...", 36);
+      await faceapi.nets.faceRecognitionNet.loadFromUri("/models");
+
+      const warmupCanvas = document.createElement("canvas");
+      warmupCanvas.width = 224;
+      warmupCanvas.height = 224;
+      const warmupContext = warmupCanvas.getContext("2d");
+      warmupContext?.fillRect(0, 0, warmupCanvas.width, warmupCanvas.height);
+      const warmupTensor = tf.zeros([1, 224, 224, 3]);
+      try {
+        warmupTensor.dataSync();
+      } finally {
+        warmupTensor.dispose();
+      }
+      await faceapi.detectAllFaces(warmupCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.28 }));
+      visionStatus.faceReady = true;
+
+      onProgress("LOADING LOCAL COCO-SSD...", 56);
+      try {
+        await verifyLocalAsset("/models/coco-ssd/model.json");
+        cocoModel = await cocoSsd.load({
+          base: "lite_mobilenet_v2",
+          modelUrl: "/models/coco-ssd/model.json",
+        });
+        await cocoModel.detect(warmupCanvas, 8, 0.5);
+        visionStatus.objectReady = true;
+      } catch (error) {
+        const warning = error instanceof Error ? error.message : "COCO-SSD object detector is unavailable";
+        visionStatus.warnings.push(warning);
+      }
+
+      onProgress("LOADING LOCAL HAND LANDMARKER...", 78);
+      try {
+        await verifyLocalAsset("/models/hand_landmarker.task");
+        await initHandWorker();
+      } catch (error) {
+        const warning = error instanceof Error ? error.message : "Hand landmark detector is unavailable";
+        visionStatus.warnings.push(warning);
+      }
+      onProgress("WARMING UP MULTI-MODAL PIPELINE...", 95);
+      onProgress("VISION ENGINE READY", 100);
+    })();
+  }
+  try {
+    await initPromise;
+  } catch (error) {
+    initPromise = null;
+    throw error;
+  }
 }
 
 export function setDescriptorBank(bank: IndexedDescriptor[]) {
@@ -121,6 +280,88 @@ export function setDescriptorBank(bank: IndexedDescriptor[]) {
 
 export function getDescriptorBank() {
   return descriptorBank;
+}
+
+export function inferHandGesture(landmarks: HandPoint[]) {
+  const pointDistance = (a: number, b: number) => {
+    const first = landmarks[a];
+    const second = landmarks[b];
+    return first && second ? Math.hypot(first.x - second.x, first.y - second.y, first.z - second.z) : 0;
+  };
+  const wrist = 0;
+  const extended = [
+    pointDistance(4, 5) > pointDistance(2, 5) * 1.15,
+    pointDistance(wrist, 8) > pointDistance(wrist, 6) * 1.12,
+    pointDistance(wrist, 12) > pointDistance(wrist, 10) * 1.12,
+    pointDistance(wrist, 16) > pointDistance(wrist, 14) * 1.12,
+    pointDistance(wrist, 20) > pointDistance(wrist, 18) * 1.12,
+  ];
+  const count = extended.filter(Boolean).length;
+  if (count === 0) return "FIST";
+  if (count === 5) return "OPEN PALM";
+  if (extended[1] && !extended[0] && !extended[2] && !extended[3] && !extended[4]) return "INDEX POINT";
+  if (extended[1] && extended[2] && count === 2) return "PEACE";
+  return `${count} FINGERS EXTENDED`;
+}
+
+export async function detectLiveHands(input: VisionInput, timestamp: number, maxWidth = 480): Promise<LiveHand[]> {
+  const { width, height } = getInputDimensions(input);
+  if (!handWorker || !visionStatus.handReady || width <= 0 || height <= 0) return [];
+  const resizeScale = Math.min(1, maxWidth / width);
+  const bitmap = await createImageBitmap(input, {
+    resizeWidth: Math.max(1, Math.round(width * resizeScale)),
+    resizeHeight: Math.max(1, Math.round(height * resizeScale)),
+    resizeQuality: "medium",
+  });
+  const id = ++nextHandRequestId;
+  const hands = await new Promise<Array<Omit<LiveHand, "gesture">>>((resolve, reject) => {
+    pendingHandRequests.set(id, { resolve, reject });
+    handWorker?.postMessage({ type: "frame", id, bitmap, timestamp }, [bitmap]);
+  });
+  return hands.map((hand) => ({ ...hand, gesture: inferHandGesture(hand.landmarks) }));
+}
+
+export async function detectLiveObjects(input: VisionInput, maxWidth = 416): Promise<LiveObject[]> {
+  const dimensions = getInputDimensions(input);
+  if (!cocoModel || dimensions.width <= 0 || dimensions.height <= 0) return [];
+  const scale = Math.min(1, maxWidth / dimensions.width);
+  const width = Math.max(1, Math.round(dimensions.width * scale));
+  const height = Math.max(1, Math.round(dimensions.height * scale));
+  if (!objectInputCanvas) objectInputCanvas = document.createElement("canvas");
+  if (objectInputCanvas.width !== width || objectInputCanvas.height !== height) {
+    objectInputCanvas.width = width;
+    objectInputCanvas.height = height;
+  }
+  const ctx = objectInputCanvas.getContext("2d");
+  if (!ctx) throw new Error("Unable to create the local COCO-SSD input canvas");
+  ctx.drawImage(input, 0, 0, width, height);
+  const detections = await cocoModel.detect(objectInputCanvas, 8, 0.5);
+  const inverseScale = 1 / scale;
+  return detections.map(({ bbox, class: className, score }) => ({
+    bbox: {
+      x: bbox[0] * inverseScale,
+      y: bbox[1] * inverseScale,
+      width: bbox[2] * inverseScale,
+      height: bbox[3] * inverseScale,
+    },
+    className,
+    score,
+  }));
+}
+
+export function disposeVisionEngine() {
+  handWorker?.terminate();
+  handWorker = null;
+  handWorkerPromise = null;
+  pendingHandRequests.forEach((request) => request.reject(new Error("Vision engine disposed")));
+  pendingHandRequests.clear();
+  cocoModel?.dispose();
+  cocoModel = null;
+  objectInputCanvas = null;
+  faceInputCanvas = null;
+  visionStatus.handReady = false;
+  visionStatus.objectReady = false;
+  initPromise = null;
 }
 
 export async function indexReferencePhoto(
@@ -155,13 +396,37 @@ export async function indexReferencePhoto(
   return { profileId, profileName, photoPath, descriptor, status: "indexed" };
 }
 
-export async function detectLiveFaces(input: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageData): Promise<LiveFace[]> {
+export function detectLiveFaces(
+  input: VisionInput | ImageData,
+  includeDescriptors?: true,
+  maxWidth?: number,
+): Promise<LiveFace[]>;
+export function detectLiveFaces(
+  input: VisionInput | ImageData,
+  includeDescriptors: false,
+  maxWidth?: number,
+): Promise<LiveFaceLandmarks[]>;
+export function detectLiveFaces(
+  input: VisionInput | ImageData,
+  includeDescriptors: boolean,
+  maxWidth?: number,
+): Promise<Array<LiveFace | LiveFaceLandmarks>>;
+export async function detectLiveFaces(
+  input: VisionInput | ImageData,
+  includeDescriptors = true,
+  maxWidth = 0,
+): Promise<LiveFace[] | LiveFaceLandmarks[]> {
   if (!faceapi) return [];
-  let inferenceInput: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageData = input;
-  if (input instanceof HTMLVideoElement) {
-    const canvas = document.createElement("canvas");
-    canvas.width = input.videoWidth;
-    canvas.height = input.videoHeight;
+  const { width: inputWidth, height: inputHeight } = getInputDimensions(input);
+  if (!inputWidth || !inputHeight) return [];
+  let inferenceInput: VisionInput | ImageData = input;
+  let scale = 1;
+  if (!(input instanceof ImageData) && (input instanceof HTMLVideoElement || input instanceof HTMLImageElement || maxWidth > 0)) {
+    scale = Math.min(1, maxWidth > 0 ? maxWidth / inputWidth : 1);
+    if (!faceInputCanvas) faceInputCanvas = document.createElement("canvas");
+    const canvas = faceInputCanvas;
+    canvas.width = Math.max(1, Math.round(inputWidth * scale));
+    canvas.height = Math.max(1, Math.round(inputHeight * scale));
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (ctx) {
       ctx.drawImage(input, 0, 0, canvas.width, canvas.height);
@@ -183,10 +448,16 @@ export async function detectLiveFaces(input: HTMLVideoElement | HTMLImageElement
       inferenceInput = canvas;
     }
   }
-  return faceapi
+  const detections = faceapi
     .detectAllFaces(inferenceInput as unknown as HTMLCanvasElement, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.28, maxResults: 5 }))
-    .withFaceLandmarks()
-    .withFaceDescriptors();
+    .withFaceLandmarks();
+  const results = includeDescriptors ? await detections.withFaceDescriptors() : await detections;
+  if (scale === 1) return results;
+  return results.map((face) => ({
+    ...face,
+    detection: face.detection.forSize(inputWidth, inputHeight),
+    landmarks: face.landmarks.forSize(inputWidth, inputHeight),
+  }));
 }
 
 export type MatchResult = {

@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ShieldCheck, UserCheck, SlidersHorizontal, Scale, Gavel, Layers, ScrollText, Minimize2, Lock, Users, Trash2, Handshake, Server, WifiOff, Cpu, KeyRound, Network, ScanFace } from "lucide-react";
-import { Reveal, SectionHead } from "@/components/vt/ui";
+import { Panel, Reveal, SectionHead } from "@/components/vt/ui";
 import { useLang } from "@/lib/i18n";
+import { useVisionSession } from "@/lib/visionSession";
 
 export const Route = createFileRoute("/security")({
   staticData: { sitemap: true },
@@ -20,6 +21,8 @@ export const Route = createFileRoute("/security")({
 
 function Security() {
   const { t } = useLang();
+  const runtime = useVisionSession((state) => state.runtime);
+  const camera = useVisionSession((state) => state.camera);
   const ai = [
     [UserCheck, t("Human review on every alert", "مراجعة بشرية لكل تنبيه")], [SlidersHorizontal, t("Confidence thresholds & false-positive handling", "حدود ثقة ومعالجة الإيجابيات الكاذبة")],
     [Scale, t("Bias testing across ages and groups", "اختبار الانحياز عبر الأعمار والفئات")], [ScrollText, t("Metadata-first policy", "البيانات الوصفية أولًا")],
@@ -44,6 +47,24 @@ function Security() {
   return (
     <section className="mx-auto max-w-6xl space-y-16 px-6 py-16">
       <SectionHead as="h1" tag={t("Security", "الأمان")} title={t("Built to be trusted.", "مصمَّم ليكون جديرًا بالثقة.")} sub={t("Every result is a potential match that a person must review.", "كل نتيجة هي تطابق محتمل لا بد أن يراجعه إنسان.")} />
+      <Panel title={t("Live runtime compliance · local demo session", "امتثال وقت التشغيل · جلسة عرض محلية")} className="border-primary/30">
+        <div className="grid gap-px bg-border sm:grid-cols-2">
+          {[
+            ["100% LOCAL IN-BROWSER INFERENCE", "ZERO EXTERNAL FRAME UPLOAD", true],
+            ["OPT-IN ENROLLMENT GATE", "ACTIVE · CONSENT REQUIRED TO ENROLL", true],
+            ["HUMAN-IN-THE-LOOP REVIEW", "REQUIRED · OPERATOR CONFIRM / DISMISS", true],
+            ["ACTIVE CAMERA SESSION", camera.active ? `${camera.source} · ${camera.resolution} · ${camera.fps} FPS` : "STANDBY", camera.active],
+            ["VISION ENGINES", `FACE ${runtime.faceReady ? "READY" : "NOT LOADED"} · HANDS ${runtime.handReady ? "READY" : "UNAVAILABLE"} · OBJECTS ${runtime.objectReady ? "READY" : "UNAVAILABLE"}`, runtime.faceReady],
+            ["TFJS BACKEND / TENSORS", `${runtime.backend} · ${runtime.tensorCount} TENSORS`, runtime.backend !== "NOT INITIALIZED"],
+          ].map(([label, value, ready]) => (
+            <div key={String(label)} className="bg-card p-3">
+              <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
+              <div dir="ltr" className={`mt-1 font-mono text-xs ${ready ? "text-success" : "text-muted-foreground"}`}>{value}</div>
+            </div>
+          ))}
+        </div>
+        {runtime.warnings.length > 0 && <ul className="space-y-1 border-t border-border p-3 text-xs text-warning">{runtime.warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul>}
+      </Panel>
       <div><h2 className="mb-4 font-mono text-sm uppercase tracking-widest text-muted-foreground">{t("Responsible AI & privacy", "الذكاء الاصطناعي المسؤول والخصوصية")}</h2><Grid items={ai} /></div>
       <div><h2 className="mb-4 font-mono text-sm uppercase tracking-widest text-muted-foreground">{t("Deployment & security", "النشر والأمان")}</h2><Grid items={dep} /></div>
       <div>

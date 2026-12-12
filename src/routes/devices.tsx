@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Lightbox } from "@/components/vt/Lightbox";
 import { DroneShowcase } from "@/components/vt/DroneShowcase";
 import { VisionBox } from "@/components/vt/VisionBox";
 import { SectionBg } from "@/components/vt/SectionBg";
-import { SectionHead } from "@/components/vt/ui";
+import { Panel, SectionHead } from "@/components/vt/ui";
 import aerialClip from "@/assets/drone-aerial.webm";
 import integrationSnapFly from "@/assets/integration-snap-fly.jpg";
 import integrationPayload from "@/assets/integration-payload.jpg";
@@ -12,6 +12,7 @@ import integrationAssembly from "@/assets/integration-assembly.webp";
 import nanoTrackerSheet from "@/assets/nano-tracker-sheet.jpg";
 import { media } from "@/data/mock";
 import { useLang } from "@/lib/i18n";
+import { useVisionSession } from "@/lib/visionSession";
 
 export const Route = createFileRoute("/devices")({
   staticData: { sitemap: true },
@@ -35,6 +36,9 @@ export const Route = createFileRoute("/devices")({
 function DevicesPage() {
   const { t } = useLang();
   const [zoom, setZoom] = useState<string | null>(null);
+  const camera = useVisionSession((state) => state.camera);
+  const browserActive = camera.active && camera.source === "INTEGRATED CAMERA";
+  const esp32Active = camera.active && camera.source === "ESP32-CAM";
   return (
     <>
       <section className="relative isolate overflow-hidden px-4 py-14">
@@ -47,6 +51,28 @@ function DevicesPage() {
             sub={t("Three pieces of hardware carry VisionTrack AI into the street: a small wall unit that watches a corner around the clock, a drone that searches from above, and a pocket tracker that stays with the person.", "ثلاث قطع من العتاد تنقل VisionTrack AI إلى الشارع: وحدة جدارية صغيرة تراقب الناصية على مدار الساعة، ومسيّرة تبحث من الأعلى، ومتتبّع جيبي يبقى مع الشخص.")}
           />
         </div>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-6 py-6">
+        <Panel title={t("Edge node & active camera telemetry · local demo session", "حالة العقدة الطرفية والكاميرا · جلسة عرض محلية")} right={<Link to="/camera-detection" className="border border-primary/50 px-3 py-1.5 font-mono text-[10px] uppercase text-primary hover:bg-primary/10">{t("Launch in Camera Detection", "فتح في كشف الكاميرا")}</Link>}>
+          <div className="grid gap-px bg-border sm:grid-cols-2">
+            {[
+              { id: "ESP32-CAM-NODE-01", active: esp32Active, source: "ESP32-CAM" },
+              { id: "INTEGRATED CAMERA", active: browserActive, source: "BROWSER CAMERA" },
+            ].map((node) => (
+              <div key={node.id} className="bg-card p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span dir="ltr" className="font-mono text-xs text-primary">{node.id}</span>
+                  <span className={`border px-2 py-0.5 font-mono text-[10px] ${node.active ? "border-success/50 text-success" : "border-border text-muted-foreground"}`}>{node.active ? t("ONLINE", "متصل") : t("STANDBY", "استعداد")}</span>
+                </div>
+                <div dir="ltr" className="mt-2 font-mono text-[10px] text-muted-foreground">
+                  {node.active ? `${camera.resolution} · ${camera.fps} FPS · ${camera.latencyMs} ms` : t("No active stream reported by this browser session.", "لا يوجد بث نشط في جلسة المتصفح هذه.")}
+                </div>
+                {node.source === "ESP32-CAM" && <div dir="ltr" className="mt-1 font-mono text-[10px] text-muted-foreground">MJPEG endpoint: http://&lt;DEVICE-IP&gt;:81/stream</div>}
+              </div>
+            ))}
+          </div>
+        </Panel>
       </section>
 
       <section id="vision-box" className="relative isolate scroll-mt-20 overflow-hidden border-t border-border py-16 sm:py-24 hud-grid">

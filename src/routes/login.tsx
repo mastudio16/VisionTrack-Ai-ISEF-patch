@@ -61,7 +61,7 @@ function LoginPage() {
 
   const inputClass = "w-full border border-input bg-background px-3 py-2.5 text-sm outline-none focus:border-primary";
   return (
-    <section className="mx-auto grid min-h-[70vh] max-w-5xl items-center gap-8 px-4 py-12 md:grid-cols-2 sm:px-6">
+    <section className="mx-auto grid min-h-[calc(100dvh-4rem)] w-full max-w-5xl content-center justify-center gap-8 px-4 py-8 md:grid-cols-2 sm:px-6">
       <div>
         <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-primary">VisionTrack AI · Secure access</p>
         <h1 className="mt-3 text-3xl font-bold sm:text-4xl">{t("Command access", "الدخول إلى مركز القيادة")}</h1>

@@ -11,10 +11,12 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CameraDetectionRouteImport } from './routes/camera-detection'
+import { Route as CommandRouteImport } from './routes/command'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as DemoRouteImport } from './routes/demo'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as OurDevicesRouteImport } from './routes/our-devices'
 import { Route as RegistryRouteImport } from './routes/registry'
 import { Route as ReportRouteImport } from './routes/report'
 import { Route as SecurityRouteImport } from './routes/security'
@@ -48,6 +50,11 @@ const CameraDetectionRoute = CameraDetectionRouteImport.update({
   path: '/camera-detection',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CommandRoute = CommandRouteImport.update({
+  id: '/command',
+  path: '/command',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DashboardRoute = DashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -66,6 +73,11 @@ const DevicesRoute = DevicesRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OurDevicesRoute = OurDevicesRouteImport.update({
+  id: '/our-devices',
+  path: '/our-devices',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RegistryRoute = RegistryRouteImport.update({
@@ -182,10 +194,12 @@ const DashboardCaseIdRoute = DashboardCaseIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/camera-detection': typeof CameraDetectionRoute
+  '/command': typeof CommandRoute
   '/dashboard': typeof DashboardRouteWithChildren
   '/demo': typeof DemoRoute
   '/devices': typeof DevicesRoute
   '/login': typeof LoginRoute
+  '/our-devices': typeof OurDevicesRoute
   '/registry': typeof RegistryRoute
   '/report': typeof ReportRoute
   '/security': typeof SecurityRoute
@@ -212,9 +226,11 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/camera-detection': typeof CameraDetectionRoute
+  '/command': typeof CommandRoute
   '/demo': typeof DemoRoute
   '/devices': typeof DevicesRoute
   '/login': typeof LoginRoute
+  '/our-devices': typeof OurDevicesRoute
   '/registry': typeof RegistryRoute
   '/report': typeof ReportRoute
   '/security': typeof SecurityRoute
@@ -242,10 +258,12 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/camera-detection': typeof CameraDetectionRoute
+  '/command': typeof CommandRoute
   '/dashboard': typeof DashboardRouteWithChildren
   '/demo': typeof DemoRoute
   '/devices': typeof DevicesRoute
   '/login': typeof LoginRoute
+  '/our-devices': typeof OurDevicesRoute
   '/registry': typeof RegistryRoute
   '/report': typeof ReportRoute
   '/security': typeof SecurityRoute
@@ -274,10 +292,12 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/camera-detection'
+    | '/command'
     | '/dashboard'
     | '/demo'
     | '/devices'
     | '/login'
+    | '/our-devices'
     | '/registry'
     | '/report'
     | '/security'
@@ -304,9 +324,11 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/camera-detection'
+    | '/command'
     | '/demo'
     | '/devices'
     | '/login'
+    | '/our-devices'
     | '/registry'
     | '/report'
     | '/security'
@@ -333,10 +355,12 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/camera-detection'
+    | '/command'
     | '/dashboard'
     | '/demo'
     | '/devices'
     | '/login'
+    | '/our-devices'
     | '/registry'
     | '/report'
     | '/security'
@@ -364,10 +388,12 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CameraDetectionRoute: typeof CameraDetectionRoute
+  CommandRoute: typeof CommandRoute
   DashboardRoute: typeof DashboardRouteWithChildren
   DemoRoute: typeof DemoRoute
   DevicesRoute: typeof DevicesRoute
   LoginRoute: typeof LoginRoute
+  OurDevicesRoute: typeof OurDevicesRoute
   RegistryRoute: typeof RegistryRoute
   ReportRoute: typeof ReportRoute
   SecurityRoute: typeof SecurityRoute
@@ -388,6 +414,13 @@ declare module '@tanstack/react-router' {
       path: '/camera-detection'
       fullPath: '/camera-detection'
       preLoaderRoute: typeof CameraDetectionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/command': {
+      id: '/command'
+      path: '/command'
+      fullPath: '/command'
+      preLoaderRoute: typeof CommandRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard': {
@@ -416,6 +449,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/our-devices': {
+      id: '/our-devices'
+      path: '/our-devices'
+      fullPath: '/our-devices'
+      preLoaderRoute: typeof OurDevicesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/registry': {
@@ -624,10 +664,12 @@ const DashboardRouteWithChildren = DashboardRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CameraDetectionRoute: CameraDetectionRoute,
+  CommandRoute: CommandRoute,
   DashboardRoute: DashboardRouteWithChildren,
   DemoRoute: DemoRoute,
   DevicesRoute: DevicesRoute,
   LoginRoute: LoginRoute,
+  OurDevicesRoute: OurDevicesRoute,
   RegistryRoute: RegistryRoute,
   ReportRoute: ReportRoute,
   SecurityRoute: SecurityRoute,

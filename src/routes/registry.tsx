@@ -1,8 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
-import { Upload, MapPin, Watch, Siren, Check } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Upload, MapPin, Watch, Siren, Check, Search, Trash2 } from "lucide-react";
 import { Btn, Panel, SectionHead, inputClass, btnClass } from "@/components/vt/ui";
 import { useLang } from "@/lib/i18n";
+import { createLocalPhotoDataUrl, useVisionSession, type OptInProfile } from "@/lib/visionSession";
 
 export const Route = createFileRoute("/registry")({
   staticData: { sitemap: true },
@@ -34,6 +35,7 @@ function Registry() {
   return (
     <section className="mx-auto max-w-6xl px-6 py-16">
       <SectionHead as="h1" tag={t("Safe registry", "السجل الآمن")} title={t("Register before it happens.", "سجّل قبل أن يقع الأمر.")} sub={t("Voluntary and family-managed. If a registered person goes missing, one button opens a ready case.", "تسجيل طوعي تديره الأسرة. إذا فُقد أحد المسجّلين، يكفي زر واحد لفتح حالة جاهزة.")} />
+      <CameraReferenceRegistry />
       <div className="grid gap-6 lg:grid-cols-2">
         <Panel title={t("Add a profile", "إضافة ملف")}>
           <form onSubmit={add} className="space-y-3 p-5">
@@ -67,5 +69,140 @@ function Registry() {
         </div>
       </div>
     </section>
+  );
+}
+
+type ManifestReference = {
+  id: string;
+  label: string;
+  consentGranted: boolean;
+  consentTimestamp: string;
+  photos: string[];
+  custom?: false;
+};
+
+function CameraReferenceRegistry() {
+  const { t } = useLang();
+  const customProfiles = useVisionSession((state) => state.profiles);
+  const upsertProfile = useVisionSession((state) => state.upsertProfile);
+  const removeProfile = useVisionSession((state) => state.removeProfile);
+  const [seededProfiles, setSeededProfiles] = useState<ManifestReference[]>([]);
+  const [filter, setFilter] = useState("");
+  const [label, setLabel] = useState("");
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/enrolled/manifest.json")
+      .then((response) => {
+        if (!response.ok) throw new Error(`Reference manifest unavailable (${response.status}).`);
+        return response.json();
+      })
+      .then((manifest: { profiles?: Array<{
+        subjectId?: string;
+        id?: string;
+        label?: string;
+        subjectName?: string;
+        consentGranted?: boolean;
+        consentTimestamp?: string;
+        enrolledAt?: string;
+        photos?: unknown;
+      }> }) => {
+        if (!active) return;
+        const parsed = (manifest.profiles ?? []).map((profile) => ({
+          id: String(profile.subjectId ?? profile.id ?? "UNKNOWN"),
+          label: String(profile.label ?? profile.subjectName ?? "Opt-In Profile"),
+          consentGranted: profile.consentGranted === true,
+          consentTimestamp: String(profile.consentTimestamp ?? profile.enrolledAt ?? ""),
+          photos: Array.isArray(profile.photos) ? profile.photos.map(String) : [],
+          custom: false as const,
+        }));
+        setSeededProfiles(parsed);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not load the local reference manifest.");
+      });
+    return () => { active = false; };
+  }, []);
+
+  const profiles = useMemo(() => [
+    ...seededProfiles,
+    ...customProfiles.map((profile): OptInProfile => profile),
+  ].sort((a, b) => Number(b.id === "VT-OPT-MN01") - Number(a.id === "VT-OPT-MN01")), [customProfiles, seededProfiles]);
+  const visible = profiles.filter((profile) => `${profile.id} ${profile.label}`.toLowerCase().includes(filter.toLowerCase()));
+
+  const addPhotoProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!consent || !photo) {
+      setError(t("Select a photo and verify opt-in consent before saving.", "اختر صورة وأكّد الموافقة قبل الحفظ."));
+      return;
+    }
+    try {
+      const photoData = await createLocalPhotoDataUrl(photo);
+      const now = new Date().toISOString();
+      upsertProfile({
+        id: `VT-OPT-REG-${Date.now()}`,
+        label: label.trim(),
+        consentGranted: true,
+        consentTimestamp: now,
+        photos: [photoData],
+        custom: true,
+      });
+      setLabel("");
+      setPhoto(null);
+      setConsent(false);
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save this local opt-in profile.");
+    }
+  };
+
+  return (
+    <Panel title={t("Opt-in camera reference dataset · browser-local", "مجموعة مراجع الكاميرا بموافقة · محلية في المتصفح")} className="mb-6">
+      <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(260px,0.7fr)]">
+        <div className="min-w-0">
+          <label className="mb-3 flex h-9 items-center gap-2 border border-input bg-background px-2">
+            <Search className="h-4 w-4 text-muted-foreground" />
+            <input value={filter} onChange={(event) => setFilter(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder={t("Search profile ID or name", "ابحث بالاسم أو رقم الملف")} />
+            <span className="font-mono text-[10px] text-muted-foreground">{profiles.length}</span>
+          </label>
+          <ul className="max-h-80 divide-y divide-border overflow-y-auto border border-border">
+            {visible.map((profile) => (
+              <li key={profile.id} className="flex items-center gap-3 p-2.5">
+                {profile.photos[0]
+                  ? <img src={profile.photos[0]} alt="" className="h-11 w-11 shrink-0 border border-border object-cover" />
+                  : <span className="grid h-11 w-11 shrink-0 place-items-center border border-border font-mono text-[9px] text-muted-foreground">NO PHOTO</span>}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold">{profile.label}</div>
+                  <div dir="ltr" className="font-mono text-[10px] text-muted-foreground">{profile.id} · {profile.photos.length} PHOTO{profile.photos.length === 1 ? "" : "S"}</div>
+                  <div className="font-mono text-[9px] text-success">{profile.consentGranted ? "OPT-IN CONSENT VERIFIED" : "CONSENT NOT VERIFIED"}</div>
+                </div>
+                {("custom" in profile) && profile.custom && (
+                  <button aria-label={t("Delete custom profile", "حذف الملف المخصص")} onClick={() => removeProfile(profile.id)} className="p-2 text-muted-foreground hover:text-destructive"><Trash2 className="h-4 w-4" /></button>
+                )}
+              </li>
+            ))}
+            {!visible.length && <li className="p-4 text-center text-xs text-muted-foreground">{t("No matching profiles.", "لا توجد ملفات مطابقة.")}</li>}
+          </ul>
+        </div>
+        <form onSubmit={(event) => void addPhotoProfile(event)} className="space-y-3 border border-border bg-background/40 p-3">
+          <div className="font-mono text-xs uppercase text-primary">{t("Add local reference", "إضافة مرجع محلي")}</div>
+          <input required value={label} onChange={(event) => setLabel(event.target.value)} className={inputClass} placeholder={t("Subject label", "اسم الشخص")} />
+          <label className="flex cursor-pointer items-center gap-2 border border-dashed border-border p-3 text-xs text-muted-foreground">
+            <Upload className="h-4 w-4" />{photo?.name ?? t("Choose a reference photo", "اختر صورة مرجعية")}
+            <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => setPhoto(event.target.files?.[0] ?? null)} />
+          </label>
+          <label className="flex items-start gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} className="mt-0.5 accent-[var(--primary)]" />
+            {t("I verified the subject's explicit opt-in consent for local visual similarity review.", "أؤكد موافقة الشخص الصريحة على المراجعة المحلية للتشابه البصري.")}
+          </label>
+          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+          <Btn type="submit" disabled={!consent || !photo}>{t("Save opt-in profile", "حفظ ملف بموافقة")}</Btn>
+          <p className="text-[10px] text-muted-foreground">{t("Added photos remain in this browser's local storage; they are not uploaded to a server.", "تبقى الصور في التخزين المحلي لهذا المتصفح ولا تُرفع إلى خادم.")}</p>
+        </form>
+      </div>
+    </Panel>
   );
 }

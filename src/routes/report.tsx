@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
-import { Upload, ShieldCheck } from "lucide-react";
+import { Download, Upload, ShieldCheck } from "lucide-react";
 import { Btn, Panel, SectionHead, inputClass } from "@/components/vt/ui";
 import { SearchMap } from "@/components/vt/SearchMap";
 import { SectionBg } from "@/components/vt/SectionBg";
 import { media } from "@/data/mock";
 import { useLang } from "@/lib/i18n";
+import { useVisionSession } from "@/lib/visionSession";
 
 export const Route = createFileRoute("/report")({
   staticData: { sitemap: true },
@@ -36,6 +37,7 @@ function ReportPage() {
       <div className="relative mx-auto max-w-4xl">
         <SectionHead as="h1" tag={t("Report demo", "نموذج بلاغ تجريبي")} title={t("Try a simulated report.", "جرّب نموذج بلاغ محاكى.")} sub={t("Demo only: nothing is sent to our team or the authorities. Use fictional details. For a real emergency in Egypt, call the police on 122.", "للعرض التجريبي فقط: لا تُرسَل أي بيانات إلى فريقنا أو السلطات. استخدم بيانات افتراضية. في حالات الطوارئ الحقيقية في مصر، اتصل بالشرطة على الرقم 122.")} />
       </div>
+      <VisionSessionReport />
       <div className="relative mx-auto mt-6 max-w-4xl sm:px-0">
       <div className="mb-6 flex gap-2" role="tablist">
         {(["sighting", "missing"] as const).map((k) => (
@@ -48,6 +50,71 @@ function ReportPage() {
       {tab === "sighting" ? <SightingForm key="s" /> : <MissingForm key="m" />}
       </div>
     </section>
+  );
+}
+
+function VisionSessionReport() {
+  const { t } = useLang();
+  const metrics = useVisionSession((state) => state.metrics);
+  const events = useVisionSession((state) => state.events);
+  const sessionEvents = events.filter((event) => !metrics || event.sessionId === metrics.sessionId);
+  const averageLatency = metrics?.inferenceSamples ? metrics.latencyTotalMs / metrics.inferenceSamples : 0;
+  const averageFps = metrics?.fpsSamples ? metrics.fpsTotal / metrics.fpsSamples : 0;
+  const confirmationRate = metrics?.eligibleMatches ? (metrics.confirmations / metrics.eligibleMatches) * 100 : null;
+
+  const download = (content: string, type: string, name: string) => {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = name;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const exportJson = () => download(
+    JSON.stringify({ metrics, events: sessionEvents }, null, 2),
+    "application/json",
+    "visiontrack-session-audit.json",
+  );
+  const exportCsv = () => {
+    const quote = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
+    const rows = [
+      ["timestamp", "category", "label", "confidence", "status", "profileId", "distance"],
+      ...sessionEvents.map((event) => [
+        event.timestamp, event.category, event.label, event.confidence.toFixed(1), event.status, event.profileId ?? "", event.distance?.toFixed(4) ?? "",
+      ]),
+    ];
+    download(rows.map((row) => row.map(quote).join(",")).join("\r\n"), "text/csv;charset=utf-8", "visiontrack-session-report.csv");
+  };
+
+  return (
+    <div className="relative mx-auto mt-5 max-w-4xl">
+      <Panel title={t("Live camera-session analytics · local demo data", "تحليلات جلسة الكاميرا · بيانات عرض محلية")} right={<span className="font-mono text-[10px] text-muted-foreground" dir="ltr">{metrics?.sessionId ?? "NO SESSION"}</span>}>
+        <div className="grid grid-cols-2 gap-px bg-border sm:grid-cols-4">
+          {[
+            [t("Processed inference frames", "إطارات الاستدلال"), metrics?.framesProcessed ?? 0],
+            [t("Average inference FPS", "متوسط إطارات الاستدلال"), `${averageFps.toFixed(1)} FPS`],
+            [t("Average latency", "متوسط التأخير"), `${averageLatency.toFixed(1)} ms`],
+            [t("Operator confirmation rate", "معدل تأكيد المشغّل"), confirmationRate === null ? "—" : `${confirmationRate.toFixed(1)}%`],
+            [t("Face observations", "رصد الوجوه"), metrics?.faces ?? 0],
+            [t("Hand observations", "رصد الأيدي"), metrics?.hands ?? 0],
+            [t("Vehicle / device observations", "رصد المركبات / الأجهزة"), `${metrics?.vehicles ?? 0} / ${metrics?.devices ?? 0}`],
+            [t("Other objects", "أجسام أخرى"), metrics?.otherObjects ?? 0],
+          ].map(([label, value]) => (
+            <div key={String(label)} className="bg-card px-3 py-2">
+              <div className="font-mono text-[10px] uppercase text-muted-foreground">{label}</div>
+              <div dir="ltr" className="mt-1 font-mono text-sm text-primary">{value}</div>
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-3">
+          <span className="text-xs text-muted-foreground">{sessionEvents.length} {t("session events · inference remains in this browser", "حدث جلسة · يظل الاستدلال داخل هذا المتصفح")}</span>
+          <div className="flex gap-2">
+            <Btn size="sm" variant="outline" onClick={exportCsv}><Download className="h-3.5 w-3.5" /> EXPORT CSV REPORT</Btn>
+            <Btn size="sm" variant="outline" onClick={exportJson}><Download className="h-3.5 w-3.5" /> EXPORT JSON AUDIT LOG</Btn>
+          </div>
+        </div>
+      </Panel>
+    </div>
   );
 }
 
