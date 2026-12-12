@@ -48,7 +48,74 @@ type ActiveMatch = MatchResult & {
   snapshot: string;
 };
 
+type LiveFace = Awaited<ReturnType<typeof detectLiveFaces>>[number];
+type OverlayFace = {
+  face: LiveFace;
+  match: MatchResult | null;
+  similarity: number;
+  sharpness: number;
+};
+
 const mono = "font-mono text-[10px] uppercase tracking-[0.08em]";
+
+function drawBiometricMesh(
+  ctx: CanvasRenderingContext2D,
+  points: Array<{ x: number; y: number }>,
+  mirror: boolean,
+  width: number,
+) {
+  const groups = [
+    [0, 16], [17, 21], [22, 26], [27, 30], [31, 35],
+    [36, 41], [42, 47], [48, 59], [60, 67],
+  ];
+  const links: Array<[number, number]> = [
+    [17, 36], [19, 37], [21, 39], [22, 42], [24, 44], [26, 45],
+    [27, 36], [27, 39], [27, 42], [27, 45], [30, 31], [30, 35],
+    [33, 48], [33, 54], [31, 48], [35, 54], [39, 42], [41, 46],
+    [48, 60], [51, 57], [54, 64], [57, 8],
+  ];
+  const pointAt = (index: number) => {
+    const point = points[index];
+    return point ? { x: mirror ? width - point.x : point.x, y: point.y } : null;
+  };
+  const segments: Array<[number, number]> = [];
+  groups.forEach(([start, end]) => {
+    if (start === undefined || end === undefined) return;
+    for (let index = start; index < end; index += 1) segments.push([index, index + 1]);
+    if ([36, 42, 48, 60].includes(start)) segments.push([end, start]);
+  });
+  segments.push(...links);
+
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(16,185,129,0.48)";
+  ctx.fillStyle = "rgba(16,185,129,0.72)";
+  segments.forEach(([from, to]) => {
+    const a = pointAt(from);
+    const b = pointAt(to);
+    if (!a || !b) return;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    const distance = Math.hypot(b.x - a.x, b.y - a.y);
+    const steps = Math.floor(distance / 8);
+    for (let step = 1; step < steps; step += 1) {
+      const ratio = step / steps;
+      ctx.beginPath();
+      ctx.arc(a.x + (b.x - a.x) * ratio, a.y + (b.y - a.y) * ratio, 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  points.forEach((point, index) => {
+    const projectedX = mirror ? width - point.x : point.x;
+    ctx.fillStyle = index >= 36 && index <= 47 ? "#F5B727" : "#10B981";
+    ctx.beginPath();
+    ctx.arc(projectedX, point.y, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.restore();
+}
 
 function getFaceTelemetry(points: Array<{ x: number; y: number }>) {
   const leftEye = points.slice(36, 42).reduce((sum, point) => ({ x: sum.x + point.x / 6, y: sum.y + point.y / 6 }), { x: 0, y: 0 });
@@ -99,6 +166,7 @@ export function CameraDetection() {
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number>(0);
   const detectionInFlightRef = useRef(false);
+  const overlayFacesRef = useRef<OverlayFace[]>([]);
   const emaRef = useRef<number[]>([]);
   const peakRef = useRef<ActiveMatch | null>(null);
   const runningRef = useRef(false);
@@ -125,6 +193,8 @@ export function CameraDetection() {
   const [faceCount, setFaceCount] = useState(0);
   const [peak, setPeak] = useState(0);
   const [inferenceError, setInferenceError] = useState("");
+  const [canvasDrawCount, setCanvasDrawCount] = useState(0);
+  const [canvasDrawn, setCanvasDrawn] = useState(false);
   const [activeMatch, setActiveMatch] = useState<ActiveMatch | null>(null);
   const [sessionLog, setSessionLog] = useState<LogEntry[]>([]);
 
@@ -194,11 +264,13 @@ export function CameraDetection() {
     runningRef.current = false;
     setRunning(false);
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    overlayFacesRef.current = [];
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
     setFaceCount(0);
     setFps(0);
+    setCanvasDrawn(false);
   }, []);
 
   const startCamera = useCallback(async () => {
@@ -225,6 +297,8 @@ export function CameraDetection() {
         runningRef.current = true;
         setRunning(true);
         setInferenceError("");
+        overlayFacesRef.current = [];
+        setCanvasDrawn(false);
       }
       runningRef.current = true;
       setRunning(true);
@@ -246,16 +320,42 @@ export function CameraDetection() {
     if (!running) return;
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (!video || !canvas) return;
+    const stage = stageRef.current;
+    if (!video || !canvas || !stage) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let frames = 0;
+    let inferenceFrames = 0;
+    let drawnFrames = 0;
     let fpsTime = performance.now();
+    let drawCountTime = fpsTime;
 
-    const tick = async (now: number) => {
+    const syncCanvasGeometry = () => {
+      if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
+      const stageWidth = stage.clientWidth;
+      const stageHeight = stage.clientHeight;
+      if (!stageWidth || !stageHeight) return;
+      const scale = Math.min(stageWidth / video.videoWidth, stageHeight / video.videoHeight);
+      const renderedWidth = video.videoWidth * scale;
+      const renderedHeight = video.videoHeight * scale;
+      canvas.style.left = `${(stageWidth - renderedWidth) / 2}px`;
+      canvas.style.top = `${(stageHeight - renderedHeight) / 2}px`;
+      canvas.style.width = `${renderedWidth}px`;
+      canvas.style.height = `${renderedHeight}px`;
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+      }
+    };
+
+    const observer = new ResizeObserver(syncCanvasGeometry);
+    observer.observe(stage);
+    syncCanvasGeometry();
+
+    const tick = (now: number) => {
       if (!runningRef.current) return;
       if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        syncCanvasGeometry();
         if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
           canvas.width = video.videoWidth;
           canvas.height = video.videoHeight;
@@ -263,100 +363,115 @@ export function CameraDetection() {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+        overlayFacesRef.current.forEach(({ face, match, similarity, sharpness }) => {
+          const box = face.detection.box;
+          const x = mirror ? canvas.width - box.x - box.width : box.x;
+          const y = box.y;
+          const w = box.width;
+          const h = box.height;
+          const locked = !!match && similarity >= threshold;
+          const accent = locked ? "#F5B727" : "#10B981";
+          const bracket = Math.min(24, w * 0.18);
+          ctx.save();
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 3;
+          ctx.shadowColor = accent;
+          ctx.shadowBlur = 9;
+          ctx.beginPath();
+          ctx.moveTo(x, y + bracket); ctx.lineTo(x, y); ctx.lineTo(x + bracket, y);
+          ctx.moveTo(x + w - bracket, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + bracket);
+          ctx.moveTo(x, y + h - bracket); ctx.lineTo(x, y + h); ctx.lineTo(x + bracket, y + h);
+          ctx.moveTo(x + w - bracket, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - bracket);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          if (showLandmarks) drawBiometricMesh(ctx, face.landmarks.positions, mirror, canvas.width);
+
+          if (showHud) {
+            const firstLine = locked && match
+              ? `${match.profileName.toUpperCase()} · ${similarity.toFixed(1)}% MATCH`
+              : "FACE DETECTED · SCANNING";
+            const secondLine = `DET ${(face.detection.score * 100).toFixed(1)}% · L2 ${(match?.blendDistance ?? 0).toFixed(3)} · SHARP ${sharpness.toFixed(0)}%`;
+            const pillX = Math.max(2, Math.min(x, canvas.width - 320));
+            const pillY = Math.max(2, y - 43);
+            ctx.fillStyle = "rgba(13,13,13,0.94)";
+            ctx.fillRect(pillX, pillY, 318, 38);
+            ctx.strokeStyle = `${accent}99`;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(pillX, pillY, 318, 38);
+            ctx.font = "600 12px JetBrains Mono, monospace";
+            ctx.fillStyle = accent;
+            ctx.fillText(firstLine, pillX + 8, pillY + 15, 302);
+            ctx.font = "10px JetBrains Mono, monospace";
+            ctx.fillStyle = "#B8B8B8";
+            ctx.fillText(secondLine, pillX + 8, pillY + 31, 302);
+          }
+
+          const sweepY = y + ((now / 14) % Math.max(h, 1));
+          ctx.fillStyle = locked ? "rgba(245,183,39,0.18)" : "rgba(16,185,129,0.16)";
+          ctx.fillRect(x, sweepY, w, 1);
+          ctx.restore();
+        });
+
+        const meshPoints = overlayFacesRef.current.reduce((total, item) => total + item.face.landmarks.positions.length, 0);
+        ctx.save();
+        ctx.fillStyle = "rgba(13,13,13,0.88)";
+        ctx.fillRect(10, Math.max(10, canvas.height - 34), 260, 24);
+        ctx.strokeStyle = "rgba(16,185,129,0.55)";
+        ctx.strokeRect(10, Math.max(10, canvas.height - 34), 260, 24);
+        ctx.font = "10px JetBrains Mono, monospace";
+        ctx.fillStyle = "#10B981";
+        ctx.fillText(`LIVE ${fps} FPS · ${latency} ms · ${meshPoints} MESH PTS`, 18, canvas.height - 18, 245);
+        ctx.restore();
+        drawnFrames += 1;
+        if (!canvasDrawn) setCanvasDrawn(true);
+
         if (!detectionInFlightRef.current) {
           detectionInFlightRef.current = true;
-        const start = performance.now();
+          const start = performance.now();
           void detectLiveFaces(video).then((faces) => {
-            setLatency(Math.round(performance.now() - start));
+            const elapsed = Math.round(performance.now() - start);
+            setLatency(elapsed);
             setFaceCount(faces.length);
-            ctx.save();
+            setInferenceError("");
+            inferenceFrames += 1;
+            const completedAt = performance.now();
+            if (completedAt - fpsTime >= 500) {
+              setFps(Math.round((inferenceFrames * 1000) / (completedAt - fpsTime)));
+              inferenceFrames = 0;
+              fpsTime = completedAt;
+            }
+
             let highest = 0;
-            faces.forEach((face, faceIndex) => {
-              const box = face.detection.box;
-              const x = mirror ? canvas.width - box.x - box.width : box.x;
-              const y = box.y;
-              const w = box.width;
-              const h = box.height;
+            overlayFacesRef.current = faces.map((face, faceIndex) => {
               const match = matchDescriptor(face.descriptor);
-              let raw = match?.percentage ?? 0;
+              const raw = match?.percentage ?? 0;
               const previous = emaRef.current[faceIndex] ?? raw;
-              const smoothed = previous * 0.75 + raw * 0.25;
-              emaRef.current[faceIndex] = smoothed;
-              raw = smoothed;
-              highest = Math.max(highest, raw);
-              const reviewReady = !!match && raw >= threshold;
-              const points = face.landmarks.positions;
-              const telemetry = getFaceTelemetry(points);
-              const sharpness = getSharpness(video, box);
+              const similarity = previous * 0.75 + raw * 0.25;
+              emaRef.current[faceIndex] = similarity;
+              highest = Math.max(highest, similarity);
+              const sharpness = getSharpness(video, face.detection.box);
 
-              if (showHud) {
-                ctx.strokeStyle = reviewReady ? "#F5B727" : "#10B981";
-                ctx.lineWidth = 2;
-                const bracket = Math.min(24, w * 0.18);
-                ctx.beginPath();
-                ctx.moveTo(x, y + bracket); ctx.lineTo(x, y); ctx.lineTo(x + bracket, y);
-                ctx.moveTo(x + w - bracket, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + bracket);
-                ctx.moveTo(x, y + h - bracket); ctx.lineTo(x, y + h); ctx.lineTo(x + bracket, y + h);
-                ctx.moveTo(x + w - bracket, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - bracket);
-                ctx.stroke();
-
-                ctx.font = "600 12px JetBrains Mono, monospace";
-                const line1 = reviewReady && match
-                  ? `[${match.profileName}] · SIMILARITY: ${raw.toFixed(1)}%`
-                  : "SCANNING ENROLLED BANK...";
-                const line2 = `DET CONF: ${(face.detection.score * 100).toFixed(1)}% · L2 DIST: ${(match?.blendDistance ?? 0).toFixed(3)} · YAW: ${telemetry.yaw >= 0 ? "+" : ""}${telemetry.yaw}° · SHARP: ${sharpness.toFixed(0)}%`;
-                const width1 = ctx.measureText(line1).width + 16;
-                ctx.fillStyle = "#0D0D0D";
-                ctx.fillRect(x, Math.max(0, y - 42), Math.max(width1, 520), 38);
-                ctx.fillStyle = reviewReady ? "#F5B727" : "#10B981";
-                ctx.fillText(line1, x + 8, Math.max(14, y - 26));
-                ctx.fillStyle = "#9A9A9A";
-                ctx.fillText(line2, x + 8, Math.max(28, y - 10));
-              }
-
-              if (showLandmarks) {
-                ctx.lineWidth = 1;
-                ctx.strokeStyle = "rgba(16,185,129,0.7)";
-                const rings = [
-                  [0,16], [17,21], [22,26], [27,30], [31,35],
-                  [36,41], [42,47], [48,59], [60,67],
-                ];
-                rings.forEach(([start,end]) => {
-                  if (start === undefined || end === undefined) return;
-                  ctx.beginPath();
-                  for (let i = start; i <= end; i += 1) {
-                    const point = points[i];
-                    if (!point) continue;
-                    const px = mirror ? canvas.width - point.x : point.x;
-                    if (i === start) ctx.moveTo(px, point.y);
-                    else ctx.lineTo(px, point.y);
-                  }
-                  if (end === 16) ctx.stroke();
-                  else ctx.stroke();
-                });
-                points.forEach((point, pointIndex) => {
-                  ctx.fillStyle = pointIndex >= 17 && pointIndex <= 26 ? "#F5B727" : pointIndex >= 17 ? "#10B981" : "#F5B727";
-                  const px = mirror ? canvas.width - point.x : point.x;
-                  ctx.fillRect(px - 1, point.y - 1, 2, 2);
-                });
-              }
-
-              if (reviewReady && match && sharpness >= 20) {
+              if (match && similarity >= threshold && sharpness >= 20) {
+                const box = face.detection.box;
                 const snapshotCanvas = document.createElement("canvas");
-                snapshotCanvas.width = Math.round(w);
-                snapshotCanvas.height = Math.round(h);
+                snapshotCanvas.width = Math.max(1, Math.round(box.width));
+                snapshotCanvas.height = Math.max(1, Math.round(box.height));
                 const snapCtx = snapshotCanvas.getContext("2d");
-                snapCtx?.drawImage(video, x, y, w, h, 0, 0, snapshotCanvas.width, snapshotCanvas.height);
-                const snapshot = snapshotCanvas.toDataURL("image/jpeg", 0.88);
-                const candidate: ActiveMatch = { ...match, percentage: raw, snapshot };
+                snapCtx?.drawImage(video, box.x, box.y, box.width, box.height, 0, 0, snapshotCanvas.width, snapshotCanvas.height);
+                const candidate: ActiveMatch = {
+                  ...match,
+                  percentage: similarity,
+                  snapshot: snapshotCanvas.toDataURL("image/jpeg", 0.88),
+                };
                 const previousPeak = peakRef.current;
-                if (!previousPeak || raw > previousPeak.percentage) {
+                if (!previousPeak || similarity > previousPeak.percentage) {
                   peakRef.current = candidate;
                   setActiveMatch(candidate);
                 }
               }
+              return { face, match, similarity, sharpness };
             });
-            ctx.restore();
             setPeak(highest);
           }).catch((caught) => {
             const message = caught instanceof Error ? caught.message : "Live face inference failed";
@@ -368,17 +483,19 @@ export function CameraDetection() {
         }
       }
 
-      frames += 1;
-      if (now - fpsTime >= 500) {
-        setFps(Math.round((frames * 1000) / (now - fpsTime)));
-        frames = 0;
-        fpsTime = now;
+      if (now - drawCountTime >= 500) {
+        setCanvasDrawCount((count) => count + drawnFrames);
+        drawnFrames = 0;
+        drawCountTime = now;
       }
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafRef.current);
-  }, [running, mirror, showHud, showLandmarks, threshold]);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(rafRef.current);
+    };
+  }, [running, mirror, showHud, showLandmarks, threshold, canvasDrawn, fps, latency]);
 
   const addFiles = useCallback(async (files: FileList | File[]) => {
     if (!consent) {
