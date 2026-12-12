@@ -35,8 +35,11 @@ jobs:
 
       - name: Prepare GitHub Pages files
         run: |
+          if [ ! -f dist/CNAME ] || [ "$(cat dist/CNAME)" != "visiontrackai.site" ]; then
+            printf '%s\n' 'visiontrackai.site' > dist/CNAME
+          fi
+          grep -Fxq 'visiontrackai.site' dist/CNAME
           cp dist/index.html dist/404.html
-          printf '%s\n' 'visiontrackai.site' > dist/CNAME
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
