@@ -1,0 +1,418 @@
+﻿{
+    "profiles":  [
+                     {
+                         "subjectId":  "VT-OPT-MN01",
+                         "label":  "Mohamed Nasser",
+                         "consentGranted":  true,
+                         "consentTimestamp":  "2026-12-12T10:20:22.369Z",
+                         "photos":  [
+                                        "/enrolled/mohamed-nasser-01.jpg",
+                                        "/enrolled/mohamed-nasser-02.jpg"
+                                    ],
+                         "id":  "VT-OPT-MN01",
+                         "subjectName":  "Mohamed Nasser",
+                         "roleOrNotes":  "Personal Opt-In Reference Set — Mohamed Nasser",
+                         "enrolledAt":  "2026-12-12T10:20:22.379Z"
+                     },
+                     {
+                         "id":  "VT-OPT-014",
+                         "subjectName":  "Opt-In Subject 14",
+                         "roleOrNotes":  "Opt-In Primary Subject — bridge dusk Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-14-bridge-dusk.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-019",
+                         "subjectName":  "Opt-In Subject 19",
+                         "roleOrNotes":  "Opt-In Primary Subject — sports track Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-19-sports-track.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-009",
+                         "subjectName":  "Opt-In Subject 09",
+                         "roleOrNotes":  "Opt-In Primary Subject — crossing high angle Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-09-crossing-high-angle.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-020",
+                         "subjectName":  "Opt-In Subject 20",
+                         "roleOrNotes":  "Opt-In Primary Subject — bookshop warm Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-20-bookshop-warm.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-040",
+                         "subjectName":  "Opt-In Subject 40",
+                         "roleOrNotes":  "Opt-In Primary Subject — station exit glasses Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-40-station-exit-glasses.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-005",
+                         "subjectName":  "Opt-In Subject 05",
+                         "roleOrNotes":  "Opt-In Primary Subject — bus stop night Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-05-bus-stop-night.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-003",
+                         "subjectName":  "Opt-In Subject 03",
+                         "roleOrNotes":  "Opt-In Primary Subject — metro evening Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-03-metro-evening.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-008",
+                         "subjectName":  "Opt-In Subject 08",
+                         "roleOrNotes":  "Opt-In Primary Subject — station indoor Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-08-station-indoor.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-030",
+                         "subjectName":  "Opt-In Subject 30",
+                         "roleOrNotes":  "Opt-In Primary Subject — museum hall Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-30-museum-hall.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-032",
+                         "subjectName":  "Opt-In Subject 32",
+                         "roleOrNotes":  "Opt-In Primary Subject — garden profile Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-32-garden-profile.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-007",
+                         "subjectName":  "Opt-In Subject 07",
+                         "roleOrNotes":  "Opt-In Primary Subject — park backlit Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-07-park-backlit.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-016",
+                         "subjectName":  "Opt-In Subject 16",
+                         "roleOrNotes":  "Opt-In Primary Subject — library soft Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-16-library-soft.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-027",
+                         "subjectName":  "Opt-In Subject 27",
+                         "roleOrNotes":  "Opt-In Primary Subject — steps elevated Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-27-steps-elevated.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-011",
+                         "subjectName":  "Opt-In Subject 11",
+                         "roleOrNotes":  "Opt-In Primary Subject — rain street Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-11-rain-street.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-034",
+                         "subjectName":  "Opt-In Subject 34",
+                         "roleOrNotes":  "Opt-In Primary Subject — covered walkway Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-34-covered-walkway.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-001",
+                         "subjectName":  "Opt-In Subject 01",
+                         "roleOrNotes":  "Opt-In Primary Subject — downtown day Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-01-downtown-day.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-025",
+                         "subjectName":  "Opt-In Subject 25",
+                         "roleOrNotes":  "Opt-In Primary Subject — pedestrian motion Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-25-pedestrian-motion.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-031",
+                         "subjectName":  "Opt-In Subject 31",
+                         "roleOrNotes":  "Opt-In Primary Subject — bakery queue Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-31-bakery-queue.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-021",
+                         "subjectName":  "Opt-In Subject 21",
+                         "roleOrNotes":  "Opt-In Primary Subject — tram platform Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-21-tram-platform.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-024",
+                         "subjectName":  "Opt-In Subject 24",
+                         "roleOrNotes":  "Opt-In Primary Subject — office lobby Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-24-office-lobby.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-015",
+                         "subjectName":  "Opt-In Subject 15",
+                         "roleOrNotes":  "Opt-In Primary Subject — plaza distance Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-15-plaza-distance.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-006",
+                         "subjectName":  "Opt-In Subject 06",
+                         "roleOrNotes":  "Opt-In Primary Subject — campus overcast Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-06-campus-overcast.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-022",
+                         "subjectName":  "Opt-In Subject 22",
+                         "roleOrNotes":  "Opt-In Primary Subject — seafront wind Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-22-seafront-wind.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-039",
+                         "subjectName":  "Opt-In Subject 39",
+                         "roleOrNotes":  "Opt-In Primary Subject — rooftop workshop Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-39-rooftop-workshop.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-010",
+                         "subjectName":  "Opt-In Subject 10",
+                         "roleOrNotes":  "Opt-In Primary Subject — cafe window Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-10-cafe-window.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-018",
+                         "subjectName":  "Opt-In Subject 18",
+                         "roleOrNotes":  "Opt-In Primary Subject — clinic hall Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-18-clinic-hall.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-037",
+                         "subjectName":  "Opt-In Subject 37",
+                         "roleOrNotes":  "Opt-In Primary Subject — bike rack Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-37-bike-rack.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-023",
+                         "subjectName":  "Opt-In Subject 23",
+                         "roleOrNotes":  "Opt-In Primary Subject — underpass lowlight Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-23-underpass-lowlight.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-026",
+                         "subjectName":  "Opt-In Subject 26",
+                         "roleOrNotes":  "Opt-In Primary Subject — courtyard seated Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-26-courtyard-seated.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-028",
+                         "subjectName":  "Opt-In Subject 28",
+                         "roleOrNotes":  "Opt-In Primary Subject — subway backpack Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-28-subway-backpack.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-017",
+                         "subjectName":  "Opt-In Subject 17",
+                         "roleOrNotes":  "Opt-In Primary Subject — parking harsh Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-17-parking-harsh.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-004",
+                         "subjectName":  "Opt-In Subject 04",
+                         "roleOrNotes":  "Opt-In Primary Subject — market shade Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-04-market-shade.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-035",
+                         "subjectName":  "Opt-In Subject 35",
+                         "roleOrNotes":  "Opt-In Primary Subject — square sunset Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-35-square-sunset.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-013",
+                         "subjectName":  "Opt-In Subject 13",
+                         "roleOrNotes":  "Opt-In Primary Subject — alley sun patch Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-13-alley-sun-patch.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-038",
+                         "subjectName":  "Opt-In Subject 38",
+                         "roleOrNotes":  "Opt-In Primary Subject — night storefront Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-38-night-storefront.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-029",
+                         "subjectName":  "Opt-In Subject 29",
+                         "roleOrNotes":  "Opt-In Primary Subject — street partial occlusion Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-29-street-partial-occlusion.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-036",
+                         "subjectName":  "Opt-In Subject 36",
+                         "roleOrNotes":  "Opt-In Primary Subject — shopping street crowd Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-36-shopping-street-crowd.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-002",
+                         "subjectName":  "Opt-In Subject 02",
+                         "roleOrNotes":  "Opt-In Primary Subject — corniche morning Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-02-corniche-morning.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-012",
+                         "subjectName":  "Opt-In Subject 12",
+                         "roleOrNotes":  "Opt-In Primary Subject — mall led Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-12-mall-led.jpg"
+                                    ]
+                     },
+                     {
+                         "id":  "VT-OPT-033",
+                         "subjectName":  "Opt-In Subject 33",
+                         "roleOrNotes":  "Opt-In Primary Subject — garage mixedlight Reference",
+                         "consentGranted":  true,
+                         "enrolledAt":  "2026-12-12T11:17:02.300+02:00",
+                         "photos":  [
+                                        "/enrolled/subject-33-garage-mixedlight.jpg"
+                                    ]
+                     }
+                 ]
+}

@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as CameraDetectionRouteImport } from './routes/camera-detection'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as DemoRouteImport } from './routes/demo'
 import { Route as DevicesRouteImport } from './routes/devices'
@@ -40,6 +41,11 @@ import { Route as DashboardCaseIdRouteImport } from './routes/dashboard.case.$id
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CameraDetectionRoute = CameraDetectionRouteImport.update({
+  id: '/camera-detection',
+  path: '/camera-detection',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardRoute = DashboardRouteImport.update({
@@ -175,6 +181,7 @@ const DashboardCaseIdRoute = DashboardCaseIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/camera-detection': typeof CameraDetectionRoute
   '/dashboard': typeof DashboardRouteWithChildren
   '/demo': typeof DemoRoute
   '/devices': typeof DevicesRoute
@@ -204,6 +211,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/camera-detection': typeof CameraDetectionRoute
   '/demo': typeof DemoRoute
   '/devices': typeof DevicesRoute
   '/login': typeof LoginRoute
@@ -233,6 +241,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/camera-detection': typeof CameraDetectionRoute
   '/dashboard': typeof DashboardRouteWithChildren
   '/demo': typeof DemoRoute
   '/devices': typeof DevicesRoute
@@ -264,6 +273,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/camera-detection'
     | '/dashboard'
     | '/demo'
     | '/devices'
@@ -293,6 +303,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/camera-detection'
     | '/demo'
     | '/devices'
     | '/login'
@@ -321,6 +332,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/camera-detection'
     | '/dashboard'
     | '/demo'
     | '/devices'
@@ -351,6 +363,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  CameraDetectionRoute: typeof CameraDetectionRoute
   DashboardRoute: typeof DashboardRouteWithChildren
   DemoRoute: typeof DemoRoute
   DevicesRoute: typeof DevicesRoute
@@ -368,6 +381,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/camera-detection': {
+      id: '/camera-detection'
+      path: '/camera-detection'
+      fullPath: '/camera-detection'
+      preLoaderRoute: typeof CameraDetectionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard': {
@@ -603,6 +623,7 @@ const DashboardRouteWithChildren = DashboardRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  CameraDetectionRoute: CameraDetectionRoute,
   DashboardRoute: DashboardRouteWithChildren,
   DemoRoute: DemoRoute,
   DevicesRoute: DevicesRoute,

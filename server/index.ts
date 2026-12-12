@@ -65,7 +65,10 @@ declare global {
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env["PORT"] || 5000);
-const sessionSecret = process.env["SESSION_SECRET"];
+const sessionSecret = process.env["SESSION_SECRET"]
+  || (process.env["NODE_ENV"] !== "production"
+    ? "visiontrack-local-development-secret-change-me-32"
+    : undefined);
 const sessionCookie = "vt_session";
 const publicDemoStaffEmails = new Set([
   "admin@visiontrackai.site",
@@ -4241,6 +4244,23 @@ async function start() {
     app.use(compression({ threshold: 1024 }));
     app.use(express.static(dist, { index: false, maxAge: "1h" }));
   }
+
+  app.get("/", async (req, res, next) => {
+    try {
+      if (process.env["NODE_ENV"] === "production") {
+        res.sendFile(path.join(appRoot, "dist", "index.html"), (error) => {
+          if (error) next(error);
+        });
+        return;
+      }
+      const vite = app.locals["vite"] as ViteDevServer | undefined;
+      if (!vite) return res.sendFile(path.join(appRoot, "dist", "index.html"));
+      const template = await readFile(path.join(appRoot, "index.html"), "utf8");
+      res.status(200).type("html").send(await vite.transformIndexHtml(req.originalUrl, template));
+    } catch (error) {
+      next(error);
+    }
+  });
 
   app.get("/{*splat}", async (req, res, next) => {
     try {

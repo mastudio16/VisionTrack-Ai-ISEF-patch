@@ -15,6 +15,7 @@ export function Navbar() {
   const links = [
     { to: "/", label: t("Overview", "نظرة عامة") },
     { to: "/demo", label: t("Live Demo", "عرض حي") },
+    { to: "/camera-detection", label: t("Camera Detection", "كشف الكاميرا") },
     { to: "/devices", label: t("Our Devices", "أجهزتنا") },
     { to: "/dashboard", label: t("Command", "مركز القيادة") },
     { to: "/report", label: t("Report", "إبلاغ") },
@@ -24,7 +25,7 @@ export function Navbar() {
   return (
     <>
     <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-3 sm:gap-6 sm:px-6">
+      <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:gap-6 sm:px-6">
         <Link to="/" className="flex min-w-0 shrink-0 items-center gap-2.5" aria-label="VisionTrack AI home">
           <Logo />
           <span className="hidden text-lg font-bold tracking-tight min-[400px]:inline">VisionTrack<span className="text-primary"> AI</span></span>
@@ -38,21 +39,21 @@ export function Navbar() {
           ))}
         </nav>
         <div className="ms-auto flex min-w-0 items-center gap-2 sm:gap-3 xl:ms-0">
-          <div className="hidden items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-success lg:flex">
+          <div className="hidden shrink-0 whitespace-nowrap items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-success lg:inline-flex">
             <span className="relative flex h-2 w-2"><span className="absolute inset-0 rounded-full bg-success animate-ping-soft" /><span className="relative h-2 w-2 rounded-full bg-success" /></span>
             {t("System Online", "النظام متصل")}
           </div>
           {user ? (
-            <button onClick={() => void logout()} className={btnClass("outline", "sm")}>
+            <button onClick={() => void logout()} className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap inline-flex items-center justify-center px-3.5 py-1.5`}>
               {t("Sign out", "تسجيل الخروج")}
             </button>
           ) : (
-            <Link to="/login" className={btnClass("outline", "sm")}>
+            <Link to="/login" className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap inline-flex items-center justify-center px-3.5 py-1.5`}>
               {t("Sign in", "تسجيل الدخول")}
             </Link>
           )}
           <NoteBell />
-          <button onClick={() => setLang(lang === "en" ? "ar" : "en")} className={btnClass("outline", "sm")} aria-label="Toggle language">
+          <button onClick={() => setLang(lang === "en" ? "ar" : "en")} className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap px-3 py-1.5`} aria-label="Toggle language">
             {lang === "en" ? "عربي" : "EN"}
           </button>
           <button className="grid h-11 w-11 shrink-0 place-items-center xl:hidden" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>

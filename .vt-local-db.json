@@ -1,0 +1,124 @@
+{
+  "users": [
+    {
+      "id": 1,
+      "name": "VisionTrack Demo Admin",
+      "email": "admin@visiontrackai.site",
+      "role": "admin",
+      "password_hash": "$2b$12$OUC7wUc0i3Vm6TISk1WVver9WKP9nhS3ECMt59e96jlJNnDIR4SUu",
+      "created_at": "2026-12-12T10:18:03.009Z"
+    },
+    {
+      "id": 2,
+      "name": "VisionTrack Demo Operator",
+      "email": "operator@visiontrackai.site",
+      "role": "operator",
+      "password_hash": "$2b$12$rsaVZWRC6GQT4aPUBC7io.ilwXQQISOoeWz2sruu.ZTj44KlL291a",
+      "created_at": "2026-12-12T10:18:03.319Z"
+    },
+    {
+      "id": 3,
+      "name": "VisionTrack Demo Guardian",
+      "email": "guardian@visiontrackai.site",
+      "role": "guardian",
+      "password_hash": "$2b$12$eweefVM5CpqDe4upqBLJyu5hemVxPWKBfCt9STXKm1qhhq.rNWFle",
+      "created_at": "2026-12-12T10:18:03.693Z"
+    }
+  ],
+  "missing_persons": [
+    {
+      "id": 1,
+      "demo_slug": "demo-amina",
+      "case_code": "VT-3101",
+      "name": "Amina Hassan",
+      "age": 14,
+      "last_seen_location": "Ramses Square, Cairo",
+      "last_seen_lat": 30.0626,
+      "last_seen_lng": 31.2461,
+      "description": "Fictional demo record.",
+      "status": "active",
+      "guardian_id": 3,
+      "priority": 5,
+      "created_at": "2026-12-12T10:18:03.693Z"
+    },
+    {
+      "id": 2,
+      "demo_slug": "demo-omar",
+      "case_code": "VT-3102",
+      "name": "Omar Nabil",
+      "age": 67,
+      "last_seen_location": "Garden City, Cairo",
+      "last_seen_lat": 30.0318,
+      "last_seen_lng": 31.2314,
+      "description": "Fictional demo record.",
+      "status": "active",
+      "guardian_id": 3,
+      "priority": 10,
+      "created_at": "2026-12-12T10:18:03.693Z"
+    },
+    {
+      "id": 3,
+      "demo_slug": "demo-mariam",
+      "case_code": "VT-3103",
+      "name": "Mariam Saleh",
+      "age": 22,
+      "last_seen_location": "Zamalek, Cairo",
+      "last_seen_lat": 30.0612,
+      "last_seen_lng": 31.2197,
+      "description": "Fictional demo record.",
+      "status": "active",
+      "guardian_id": 3,
+      "priority": 3,
+      "created_at": "2026-12-12T10:18:03.693Z"
+    }
+  ],
+  "hardware_nodes": [
+    {
+      "id": 1,
+      "node_id": "VisionBox-01",
+      "node_type": "fixed_box",
+      "location_name": "Ramses Square",
+      "lat": 30.0626,
+      "lng": 31.2461,
+      "status": "offline"
+    },
+    {
+      "id": 2,
+      "node_id": "VisionBox-02",
+      "node_type": "fixed_box",
+      "location_name": "Garden City Camera",
+      "lat": 30.0318,
+      "lng": 31.2314,
+      "status": "offline"
+    },
+    {
+      "id": 3,
+      "node_id": "VisionDrone-02",
+      "node_type": "drone",
+      "location_name": "Garden City search zone",
+      "lat": 30.0318,
+      "lng": 31.2314,
+      "status": "offline"
+    },
+    {
+      "id": 4,
+      "node_id": "GuardianTag-03",
+      "node_type": "wearable",
+      "location_name": "Zamalek promenade",
+      "lat": 30.0612,
+      "lng": 31.2197,
+      "status": "offline"
+    },
+    {
+      "id": 6,
+      "last_seen": "2026-12-12T10:24:18.897Z"
+    }
+  ],
+  "hardware_node_health": [],
+  "hardware_camera_zones": [],
+  "vision_track_states": [],
+  "detections": [],
+  "users_devices": [],
+  "contact_submissions": [],
+  "traffic_analyses": []
+}
