@@ -13,6 +13,7 @@ const modelAssetPath = new URL(
   `${import.meta.env.BASE_URL}models/hand_landmarker.task`,
   scope.location.origin,
 ).href;
+const fallbackModelAssetPath = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 
 async function loadFileset(basePath) {
   const wasmModuleUrl = new URL("vision_wasm_module_internal.js", basePath).href;
@@ -20,10 +21,10 @@ async function loadFileset(basePath) {
   return FilesetResolver.forVisionTasks(basePath, true);
 }
 
-async function createLandmarker(fileset, selectedDelegate) {
+async function createLandmarker(fileset, selectedDelegate, selectedModelPath) {
   const landmarker = await HandLandmarker.createFromOptions(fileset, {
     baseOptions: {
-      modelAssetPath,
+      modelAssetPath: selectedModelPath,
       delegate: selectedDelegate,
     },
     runningMode: "VIDEO",
@@ -39,35 +40,36 @@ async function createLandmarker(fileset, selectedDelegate) {
 }
 
 async function initialize() {
-  let fileset;
-  try {
-    fileset = await loadFileset(localWasmBase);
-  } catch (localError) {
+  const errors = [];
+  for (const wasmBase of [localWasmBase, fallbackWasmBase]) {
     try {
-      fileset = await loadFileset(fallbackWasmBase);
-    } catch (fallbackError) {
-      const localMessage = localError instanceof Error ? localError.message : String(localError);
-      const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
-      throw new Error(`Local MediaPipe WASM failed (${localMessage}); CDN fallback failed (${fallbackMessage})`);
+      const fileset = await loadFileset(wasmBase);
+      for (const modelPath of [modelAssetPath, fallbackModelAssetPath]) {
+        try {
+          handLandmarker = await createLandmarker(fileset, "GPU", modelPath);
+          delegate = "GPU";
+          scope.postMessage({ type: "ready", delegate });
+          return;
+        } catch (gpuError) {
+          handLandmarker?.close();
+          handLandmarker = undefined;
+          try {
+            handLandmarker = await createLandmarker(fileset, "CPU", modelPath);
+            delegate = "CPU";
+            scope.postMessage({ type: "ready", delegate });
+            return;
+          } catch (cpuError) {
+            const gpuMessage = gpuError instanceof Error ? gpuError.message : String(gpuError);
+            const cpuMessage = cpuError instanceof Error ? cpuError.message : String(cpuError);
+            errors.push(`${wasmBase} · ${modelPath}: GPU (${gpuMessage}); CPU (${cpuMessage})`);
+          }
+        }
+      }
+    } catch (error) {
+      errors.push(`${wasmBase}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-
-  try {
-    handLandmarker = await createLandmarker(fileset, "GPU");
-    delegate = "GPU";
-  } catch (gpuError) {
-    handLandmarker?.close();
-    try {
-      handLandmarker = await createLandmarker(fileset, "CPU");
-    } catch (cpuError) {
-      const gpuMessage = gpuError instanceof Error ? gpuError.message : String(gpuError);
-      const cpuMessage = cpuError instanceof Error ? cpuError.message : String(cpuError);
-      throw new Error(`Hand Landmarker GPU and CPU initialization failed (${gpuMessage}; ${cpuMessage})`);
-    }
-    delegate = "CPU";
-  }
-
-  scope.postMessage({ type: "ready", delegate });
+  throw new Error(`Hand Landmarker local and CDN initialization failed (${errors.join(" | ")})`);
 }
 
 scope.onmessage = async (event) => {

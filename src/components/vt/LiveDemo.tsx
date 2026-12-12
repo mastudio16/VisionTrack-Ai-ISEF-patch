@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, X, Siren, Search, RotateCcw } from "lucide-react";
 import { cameras, profiles } from "@/data/mock";
 import { DetectionBox } from "./DetectionBox";
@@ -31,41 +31,52 @@ export function LiveDemo() {
   const [hardwareNodes, setHardwareNodes] = useState<DemoHardwareNode[]>([]);
   const [hardwareAlerts, setHardwareAlerts] = useState<DemoHardwareAlert[]>([]);
   const [wallSelection, setWallSelection] = useState("all");
+  const isMountedRef = useRef(false);
+  const phaseTimerRef = useRef<number | null>(null);
   const profile = profiles.find((p) => p.id === pid)!;
   const matchCams = cameras.filter((c) => c.match).map((c) => c.id);
 
   useEffect(() => {
+    isMountedRef.current = true;
     const tick = () => setClock(new Date().toISOString().slice(11, 19));
     tick();
     const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(id);
+      if (phaseTimerRef.current !== null) window.clearTimeout(phaseTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const refreshHardware = async () => {
       try {
         const [nodesResponse, alertsResponse] = await Promise.all([
-          fetch("/api/demo/hardware-nodes", { cache: "no-store" }),
-          fetch("/api/demo/hardware-alerts", { cache: "no-store" }),
+          fetch("/api/demo/hardware-nodes", { cache: "no-store", signal: controller.signal }),
+          fetch("/api/demo/hardware-alerts", { cache: "no-store", signal: controller.signal }),
         ]);
         if (!nodesResponse.ok || !alertsResponse.ok) return;
         const [nodesPayload, alertsPayload] = await Promise.all([
           nodesResponse.json() as Promise<{ nodes: DemoHardwareNode[] }>,
           alertsResponse.json() as Promise<{ alerts: DemoHardwareAlert[] }>,
         ]);
-        if (active) {
+        if (active && isMountedRef.current) {
           setHardwareNodes(nodesPayload.nodes);
           setHardwareAlerts(alertsPayload.alerts);
         }
-      } catch {
-        // Keep the simulated camera wall available if the API is temporarily unreachable.
+      } catch (caught) {
+        if (!active || controller.signal.aborted
+          || (caught instanceof DOMException && caught.name === "AbortError")) return;
+        // The simulated camera wall remains usable when its optional API is unavailable.
       }
     };
     void refreshHardware();
     const timer = window.setInterval(() => void refreshHardware(), 2000);
     return () => {
       active = false;
+      controller.abort();
       window.clearInterval(timer);
     };
   }, []);
@@ -73,7 +84,11 @@ export function LiveDemo() {
   const start = () => {
     setDecision(null);
     setPhase("scanning");
-    setTimeout(() => setPhase("found"), 3200);
+    if (phaseTimerRef.current !== null) window.clearTimeout(phaseTimerRef.current);
+    phaseTimerRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) setPhase("found");
+      phaseTimerRef.current = null;
+    }, 3200);
   };
 
   // radius in km: speed (km/h) × hours elapsed

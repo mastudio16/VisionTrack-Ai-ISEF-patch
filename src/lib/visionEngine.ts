@@ -1,7 +1,10 @@
 import type * as FaceApiTypes from "@vladmandic/face-api";
-import * as cocoSsd from "@tensorflow-models/coco-ssd";
-import * as tf from "@tensorflow/tfjs";
 import { readCachedDescriptor, writeCachedDescriptor } from "@/lib/faceDescriptorCache";
+
+type TensorFlowRuntime = typeof import("@tensorflow/tfjs");
+type CocoSsdRuntime = typeof import("@tensorflow-models/coco-ssd");
+type CocoSsdObjectDetection = Awaited<ReturnType<CocoSsdRuntime["load"]>>;
+type CocoSsdDetectedObject = Awaited<ReturnType<CocoSsdObjectDetection["detect"]>>[number];
 
 export type ProgressCallback = (step: string, progress: number) => void;
 
@@ -59,10 +62,16 @@ type HandWorkerResponse =
   | { type: "frame-error"; id: number; message: string };
 
 let faceapi: typeof FaceApiTypes | null = null;
+let faceApiImport: Promise<typeof FaceApiTypes> | null = null;
+let tensorflowRuntime: TensorFlowRuntime | null = null;
+let tensorflowImport: Promise<TensorFlowRuntime> | null = null;
+let cocoSsdImport: Promise<CocoSsdRuntime> | null = null;
+const backendInitializations = new WeakMap<object, Promise<string>>();
+const tensorWarmups = new WeakMap<object, Promise<void>>();
 let initPromise: Promise<void> | null = null;
 let faceInitializationPromise: Promise<void> | null = null;
 let descriptorBank: IndexedDescriptor[] = [];
-let cocoModel: cocoSsd.ObjectDetection | null = null;
+let cocoModel: CocoSsdObjectDetection | null = null;
 let faceInputCanvas: HTMLCanvasElement | null = null;
 let objectInputCanvas: HTMLCanvasElement | null = null;
 let handWorker: Worker | null = null;
@@ -77,12 +86,56 @@ const visionStatus: VisionEngineStatus = {
   faceReady: false,
   handReady: false,
   objectReady: false,
-  faceLoading: false,
-  handLoading: false,
-  objectLoading: false,
-  backend: "LOADING",
+  faceLoading: true,
+  handLoading: true,
+  objectLoading: true,
+  backend: "INITIALIZING",
   warnings: [],
 };
+
+function loadTensorFlow() {
+  if (!tensorflowImport) {
+    tensorflowImport = import("@tensorflow/tfjs")
+      .then((runtime) => {
+        tensorflowRuntime = runtime;
+        return runtime;
+      })
+      .catch((error: unknown) => {
+        tensorflowImport = null;
+        throw error;
+      });
+  }
+  return tensorflowImport;
+}
+
+function loadFaceApi() {
+  if (!faceApiImport) {
+    faceApiImport = import("@vladmandic/face-api").catch((error: unknown) => {
+      faceApiImport = null;
+      throw error;
+    });
+  }
+  return faceApiImport;
+}
+
+function loadCocoSsd() {
+  if (!cocoSsdImport) {
+    cocoSsdImport = import("@tensorflow-models/coco-ssd").catch((error: unknown) => {
+      cocoSsdImport = null;
+      throw error;
+    });
+  }
+  return cocoSsdImport;
+}
+
+export function prefetchVisionRuntime() {
+  void Promise.allSettled([
+    loadTensorFlow(),
+    loadFaceApi(),
+    loadCocoSsd(),
+    import("@mediapipe/tasks-vision"),
+  ]);
+}
 
 function setBackend(runtime: { setBackend: (name: string) => Promise<boolean>; ready: () => Promise<void> }) {
   return runtime.setBackend("webgl")
@@ -96,41 +149,124 @@ function setBackend(runtime: { setBackend: (name: string) => Promise<boolean>; r
     });
 }
 
-function verifyLocalAsset(path: string) {
-  return fetch(path, { method: "HEAD", cache: "no-store" }).then((response) => {
-    if (!response.ok) throw new Error(`Local model asset unavailable: ${path} (${response.status})`);
+function initializeBackend(runtime: TensorFlowRuntime | {
+  setBackend: (name: string) => Promise<boolean>;
+  ready: () => Promise<void>;
+}) {
+  const key = runtime as object;
+  const initialized = backendInitializations.get(key);
+  if (initialized) return initialized;
+  const pending = setBackend(runtime).catch((error: unknown) => {
+    backendInitializations.delete(key);
+    throw error;
+  });
+  backendInitializations.set(key, pending);
+  return pending;
+}
+
+function yieldToMainThread() {
+  return new Promise<void>((resolve) => {
+    window.requestAnimationFrame(() => window.setTimeout(resolve, 150));
   });
 }
 
-async function withRetryTimeout<T>(
+function runWhenIdle<T>(operation: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+    };
+    const run = () => { void operation().then(resolve, reject); };
+    if (idleWindow.requestIdleCallback) idleWindow.requestIdleCallback(run, { timeout: 1000 });
+    else window.setTimeout(run, 250);
+  });
+}
+
+function warmTensorFlowOnce(runtime: TensorFlowRuntime) {
+  const key = runtime as object;
+  const existing = tensorWarmups.get(key);
+  if (existing) return existing;
+  const pending = yieldToMainThread().then(() => {
+    runtime.tidy(() => {
+      runtime.zeros([1, 128, 128, 3]).dataSync();
+    });
+  });
+  tensorWarmups.set(key, pending);
+  return pending;
+}
+
+async function localFaceModelIsComplete(modelName: string) {
+  try {
+    const manifestResponse = await fetch(`/models/${modelName}-weights_manifest.json`, { cache: "no-store" });
+    if (!manifestResponse.ok) return false;
+    const manifest = await manifestResponse.json() as Array<{ paths?: unknown }>;
+    const shards = manifest.flatMap((group) =>
+      Array.isArray(group.paths) ? group.paths.filter((path): path is string => typeof path === "string") : [],
+    );
+    if (!shards.length) return false;
+    const checks = await Promise.all(shards.map((path) =>
+      fetch(`/models/${path}`, { method: "HEAD", cache: "no-store" }),
+    ));
+    return checks.every((response) => response.ok);
+  } catch {
+    return false;
+  }
+}
+
+async function withTimeout<T>(
   label: string,
   operation: () => Promise<T>,
-  onProgress: ProgressCallback,
-  progress: number,
-  timeoutMs = 20_000,
+  timeoutMs = 10_000,
 ): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    onProgress(`${label} · ATTEMPT ${attempt}/3`, progress);
-    let timeoutId = 0;
+  let timeoutId = 0;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(operation),
+      new Promise<never>((_, reject) => {
+        timeoutId = window.setTimeout(
+          () => reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)} seconds`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
+async function loadFaceNetwork(
+  modelName: string,
+  load: (baseUrl: string) => Promise<void>,
+) {
+  const localAvailable = await localFaceModelIsComplete(modelName);
+  const sources = localAvailable
+    ? [
+      "/models",
+      "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model",
+      "https://justadudewhohacks.github.io/face-api.js/models",
+    ]
+    : [
+      "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model",
+      "https://justadudewhohacks.github.io/face-api.js/models",
+    ];
+  if (!localAvailable) {
+    visionStatus.warnings.push(`${modelName}: local manifest or shard is missing; using a model CDN.`);
+  }
+
+  const failures: string[] = [];
+  for (const source of sources) {
     try {
-      return await Promise.race([
-        operation(),
-        new Promise<never>((_, reject) => {
-          timeoutId = window.setTimeout(
-            () => reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)} seconds`)),
-            timeoutMs,
-          );
-        }),
-      ]);
+      await withTimeout(
+        `${modelName} from ${source}`,
+        () => load(source),
+      );
+      return;
     } catch (error) {
-      lastError = error;
-      if (attempt < 3) await new Promise((resolve) => window.setTimeout(resolve, attempt * 300));
-    } finally {
-      window.clearTimeout(timeoutId);
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(`${source}: ${message}`);
+      if (source === "/models") visionStatus.warnings.push(`${modelName}: local weight load failed; trying CDN fallback.`);
     }
   }
-  throw new Error(`${label} failed after 3 attempts: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
+  throw new Error(`${modelName} failed from all configured sources (${failures.join(" | ")})`);
 }
 
 function initHandWorker() {
@@ -142,7 +278,7 @@ function initHandWorker() {
       activeWorker.terminate();
       if (handWorker === activeWorker) handWorker = null;
       reject(new Error("Hand landmark worker initialization timed out"));
-    }, 20_000);
+    }, 10_000);
     activeWorker.onmessage = (event: MessageEvent<HandWorkerResponse>) => {
       const message = event.data;
       if (message.type === "ready") {
@@ -190,7 +326,7 @@ export function getVisionEngineStatus(): VisionEngineStatus {
 }
 
 export function getTensorCount() {
-  return tf.memory().numTensors;
+  return tensorflowRuntime?.memory().numTensors ?? 0;
 }
 
 export function euclideanDistance(a: Float32Array, b: Float32Array): number {
@@ -226,21 +362,15 @@ export async function initializeVisionEngine(
       visionStatus.warnings = [];
       faceInitializationPromise = null;
       const warmupCanvas = document.createElement("canvas");
-      warmupCanvas.width = 224;
-      warmupCanvas.height = 224;
+      warmupCanvas.width = 128;
+      warmupCanvas.height = 128;
       warmupCanvas.getContext("2d")?.fillRect(0, 0, warmupCanvas.width, warmupCanvas.height);
       const notifyStatus = () => onModelStatus?.(getVisionEngineStatus());
 
-      const handTask = withRetryTimeout(
-        "LOADING LOCAL HAND LANDMARKER",
-        async () => {
-          await verifyLocalAsset("/models/hand_landmarker.task");
-          await initHandWorker();
-        },
-        onProgress,
-        72,
-        22_000,
-      ).then(() => {
+      const handTask = (async () => {
+        await yieldToMainThread();
+        await withTimeout("MediaPipe HandLandmarker", initHandWorker, 10_000);
+      })().then(() => {
         visionStatus.handLoading = false;
         notifyStatus();
       }).catch((error: unknown) => {
@@ -250,40 +380,48 @@ export async function initializeVisionEngine(
         throw error;
       });
 
-      const backendTask = withRetryTimeout(
-        "INITIALIZING TFJS WEBGL",
-        async () => {
-          faceapi = await import("@vladmandic/face-api");
-          const sharedBackend = await setBackend(tf);
-          const faceRuntime = faceapi.tf as unknown as {
-            setBackend: (backend: string) => Promise<boolean>;
-            ready: () => Promise<void>;
-          };
-          const faceBackend = faceRuntime === (tf as unknown as object)
-            ? sharedBackend
-            : await setBackend(faceRuntime);
-          visionStatus.backend = faceRuntime === (tf as unknown as object)
-            ? `TFJS ${sharedBackend}`
-            : `TFJS ${sharedBackend} · FACE ${faceBackend}`;
-        },
-        onProgress,
-        8,
-      );
-
-      const faceTask = backendTask.then(async () => {
-        if (!faceapi) throw new Error("Face API failed to initialize");
-        await withRetryTimeout("LOADING SSD_MOBILENETV1", () => faceapi!.nets.ssdMobilenetv1.loadFromUri("/models"), onProgress, 18);
-        await withRetryTimeout("LOADING LANDMARK_68", () => faceapi!.nets.faceLandmark68Net.loadFromUri("/models"), onProgress, 34);
-        await withRetryTimeout("LOADING RESNET_128D", () => faceapi!.nets.faceRecognitionNet.loadFromUri("/models"), onProgress, 50);
-        onProgress("WARMING UP FACE PIPELINE...", 62);
-        tf.tidy(() => {
-          tf.zeros([1, 224, 224, 3]).dataSync();
+      const faceTask = (async () => {
+        await yieldToMainThread();
+        await yieldToMainThread();
+        onProgress("LOADING FACE RUNTIME", 8);
+        const [runtime, faceRuntimeModule] = await Promise.all([
+          loadTensorFlow(),
+          loadFaceApi(),
+        ]);
+        faceapi = faceRuntimeModule;
+        const sharedBackend = await withTimeout("TensorFlow.js backend", () => initializeBackend(runtime));
+        const faceRuntime = faceapi.tf as unknown as {
+          setBackend: (backend: string) => Promise<boolean>;
+          ready: () => Promise<void>;
+        };
+        const faceBackend = faceRuntime === (runtime as unknown as object)
+          ? sharedBackend
+          : await withTimeout("Face API TensorFlow.js backend", () => initializeBackend(faceRuntime));
+        visionStatus.backend = faceRuntime === (runtime as unknown as object)
+          ? `TFJS ${sharedBackend}`
+          : `TFJS ${sharedBackend} · FACE ${faceBackend}`;
+        await warmTensorFlowOnce(runtime);
+        onProgress("LOADING SSD_MOBILENETV1 · LANDMARK_68 · RESNET_128D", 18);
+        const api = faceapi;
+        if (!api) throw new Error("Face API failed to initialize");
+        await loadFaceNetwork("ssd_mobilenetv1_model", (baseUrl) => api.nets.ssdMobilenetv1.loadFromUri(baseUrl));
+        await yieldToMainThread();
+        await loadFaceNetwork("face_landmark_68_model", (baseUrl) => api.nets.faceLandmark68Net.loadFromUri(baseUrl));
+        await yieldToMainThread();
+        await loadFaceNetwork("face_recognition_model", (baseUrl) => api.nets.faceRecognitionNet.loadFromUri(baseUrl));
+        onProgress("WARMING UP FACE PIPELINE", 55);
+        await runWhenIdle(async () => {
+          await withTimeout("Face pipeline warm-up", async () => {
+            await api.detectAllFaces(
+              warmupCanvas,
+              new api.SsdMobilenetv1Options({ minConfidence: 0.28 }),
+            ).withFaceLandmarks().withFaceDescriptors();
+          });
         });
-        await faceapi.detectAllFaces(warmupCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.28 }));
         visionStatus.faceReady = true;
         visionStatus.faceLoading = false;
         notifyStatus();
-      }).catch((error: unknown) => {
+      })().catch((error: unknown) => {
         visionStatus.faceLoading = false;
         visionStatus.warnings.push(error instanceof Error ? error.message : "Face detector is unavailable");
         notifyStatus();
@@ -291,22 +429,22 @@ export async function initializeVisionEngine(
       });
       faceInitializationPromise = faceTask;
 
-      const objectTask = backendTask.then(async () => {
-        visionStatus.objectLoading = true;
-        const loadedModel = await withRetryTimeout(
-          "LOADING LOCAL COCO-SSD",
-          async () => {
-            await verifyLocalAsset("/models/coco-ssd/model.json");
-            const model = await cocoSsd.load({
-              base: "lite_mobilenet_v2",
-              modelUrl: "/models/coco-ssd/model.json",
-            });
-            await model.detect(warmupCanvas, 8, 0.5);
-            return model;
-          },
-          onProgress,
-          84,
+      const objectTask = (async () => {
+        await yieldToMainThread();
+        await yieldToMainThread();
+        await yieldToMainThread();
+        onProgress("LOADING COCO-SSD", 62);
+        const runtime = await loadTensorFlow();
+        const backend = await withTimeout("TensorFlow.js backend", () => initializeBackend(runtime));
+        visionStatus.backend = `TFJS ${backend}`;
+        await runtime.ready();
+        const cocoSsd = await loadCocoSsd();
+        const loadedModel = await withTimeout(
+          "COCO-SSD lite_mobilenet_v2",
+          () => cocoSsd.load({ base: "lite_mobilenet_v2" }),
         );
+        await warmTensorFlowOnce(runtime);
+        await runWhenIdle(() => withTimeout("COCO-SSD warm-up", () => loadedModel.detect(warmupCanvas, 8, 0.5)));
         cocoModel = loadedModel;
         visionStatus.objectReady = true;
         visionStatus.objectLoading = false;
@@ -398,7 +536,8 @@ export async function detectLiveHands(input: VisionInput, timestamp: number, max
 
 export async function detectLiveObjects(input: VisionInput, maxWidth = 416): Promise<LiveObject[]> {
   const dimensions = getInputDimensions(input);
-  if (!cocoModel || dimensions.width <= 0 || dimensions.height <= 0) return [];
+  const runtime = tensorflowRuntime;
+  if (!cocoModel || !runtime || dimensions.width <= 0 || dimensions.height <= 0) return [];
   const scale = Math.min(1, maxWidth / dimensions.width);
   const width = Math.max(1, Math.round(dimensions.width * scale));
   const height = Math.max(1, Math.round(dimensions.height * scale));
@@ -411,8 +550,8 @@ export async function detectLiveObjects(input: VisionInput, maxWidth = 416): Pro
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Unable to create the local COCO-SSD input canvas");
   ctx.drawImage(input, 0, 0, width, height);
-  const inputTensor = tf.tidy(() => tf.browser.fromPixels(canvas));
-  let detections: cocoSsd.DetectedObject[];
+  const inputTensor = runtime.tidy(() => runtime.browser.fromPixels(canvas));
+  let detections: CocoSsdDetectedObject[];
   try {
     detections = await cocoModel.detect(inputTensor, 8, 0.5);
   } finally {

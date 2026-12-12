@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Upload, MapPin, Watch, Siren, Check, Search, Trash2 } from "lucide-react";
 import { Btn, Panel, SectionHead, inputClass, btnClass } from "@/components/vt/ui";
 import {
@@ -90,6 +90,7 @@ type ManifestReference = {
 
 function CameraReferenceRegistry() {
   const { t } = useLang();
+  const isMountedRef = useRef(false);
   const customProfiles = useVisionSession((state) => state.profiles);
   const upsertProfile = useVisionSession((state) => state.upsertProfile);
   const removeProfile = useVisionSession((state) => state.removeProfile);
@@ -102,8 +103,14 @@ function CameraReferenceRegistry() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => { isMountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    void fetch("/enrolled/manifest.json")
+    const controller = new AbortController();
+    void fetch("/enrolled/manifest.json", { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error(`Reference manifest unavailable (${response.status}).`);
         return response.json();
@@ -134,9 +141,14 @@ function CameraReferenceRegistry() {
         setSeededProfiles(parsed);
       })
       .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : "Could not load the local reference manifest.");
+        if (!active || !isMountedRef.current || controller.signal.aborted
+          || (reason instanceof DOMException && reason.name === "AbortError")) return;
+        setError(reason instanceof Error ? reason.message : "Could not load the local reference manifest.");
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -150,8 +162,17 @@ function CameraReferenceRegistry() {
       })),
     ];
     updateDescriptorManifestHash(allProfiles);
+    let active = true;
     void getCachedDescriptorPaths(allProfiles.flatMap((profile) => getActiveReferencePhotos(profile)))
-      .then(setCachedPhotoPaths);
+      .then((paths) => {
+        if (active && isMountedRef.current) setCachedPhotoPaths(paths);
+      })
+      .catch((reason: unknown) => {
+        if (!active || !isMountedRef.current
+          || (reason instanceof DOMException && reason.name === "AbortError")) return;
+        setError(reason instanceof Error ? reason.message : "Could not read the local descriptor cache.");
+      });
+    return () => { active = false; };
   }, [customProfiles, seededProfiles]);
 
   const profiles = useMemo(() => [
@@ -171,6 +192,7 @@ function CameraReferenceRegistry() {
     }
     try {
       const photoData = await createLocalPhotoDataUrl(photo);
+      if (!isMountedRef.current) return;
       const now = new Date().toISOString();
       upsertProfile({
         id: `VT-OPT-REG-${Date.now()}`,
@@ -185,6 +207,7 @@ function CameraReferenceRegistry() {
       setConsent(false);
       setError("");
     } catch (reason) {
+      if (!isMountedRef.current || (reason instanceof DOMException && reason.name === "AbortError")) return;
       setError(reason instanceof Error ? reason.message : "Could not save this local opt-in profile.");
     }
   };

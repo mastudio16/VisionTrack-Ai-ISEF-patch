@@ -7,6 +7,8 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { useRouterState } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { MotionConfig } from "framer-motion";
 
 import { reportError } from "../lib/error-reporting";
@@ -17,6 +19,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { StoreSync } from "@/components/vt/OpsBar";
 import { CommandPalette, PrefsSync } from "@/components/vt/CommandPalette";
 import { AuthProvider } from "@/lib/auth";
+import { prefetchVisionRuntime } from "@/lib/visionEngine";
 
 function NotFoundComponent() {
   return (
@@ -51,6 +54,39 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
       </div>
     </div>
   );
+}
+
+function RouteToastCleanup() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  useEffect(() => {
+    toast.dismiss();
+  }, [pathname]);
+  return null;
+}
+
+function VisionRuntimePrefetch() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  useEffect(() => {
+    if (pathname !== "/" && pathname !== "/overview") return;
+    let active = true;
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    const timer = idleWindow.requestIdleCallback
+      ? idleWindow.requestIdleCallback(() => {
+        if (active) prefetchVisionRuntime();
+      }, { timeout: 2000 })
+      : window.setTimeout(() => {
+        if (active) prefetchVisionRuntime();
+      }, 1000);
+    return () => {
+      active = false;
+      if (idleWindow.cancelIdleCallback && idleWindow.requestIdleCallback) idleWindow.cancelIdleCallback(timer);
+      else window.clearTimeout(timer);
+    };
+  }, [pathname]);
+  return null;
 }
 
 export const Route = createRootRoute({
@@ -92,6 +128,8 @@ function RootComponent() {
       <LangProvider>
         <Navbar />
         <main>
+          <RouteToastCleanup />
+          <VisionRuntimePrefetch />
           <Outlet />
         </main>
         <Footer />

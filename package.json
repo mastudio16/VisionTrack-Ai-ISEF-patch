@@ -17,6 +17,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:pages-smoke": "node scripts/pages-smoke.mjs",
     "test:smart-mobility": "bash scripts/with-onnx-runtime.sh bun scripts/smart-mobility-e2e.ts",
     "test:face-models": "bash scripts/with-onnx-runtime.sh bun scripts/face-recognition-model-smoke.ts",
     "test:e2e": "playwright test",

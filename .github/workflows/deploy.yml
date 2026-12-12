@@ -41,6 +41,12 @@ jobs:
           grep -Fxq 'visiontrackai.site' dist/CNAME
           cp dist/index.html dist/404.html
 
+      - name: Install Chromium for smoke test
+        run: npx playwright install --with-deps chromium
+
+      - name: Smoke-test built routes before publishing
+        run: npm run test:pages-smoke
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

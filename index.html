@@ -16,6 +16,98 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (() => {
+        const recoveryKey = `visiontrack:asset-recovery:${window.location.pathname}`;
+
+        const showRecovery = (message) => {
+          if (document.getElementById("visiontrack-boot-recovery")) return;
+          const panel = document.createElement("main");
+          panel.id = "visiontrack-boot-recovery";
+          panel.setAttribute("role", "alert");
+          Object.assign(panel.style, {
+            position: "fixed",
+            inset: "0",
+            zIndex: "2147483647",
+            display: "grid",
+            placeItems: "center",
+            boxSizing: "border-box",
+            padding: "24px",
+            background: "#121212",
+            color: "#f5f5f5",
+            fontFamily: "system-ui, sans-serif",
+          });
+
+          const content = document.createElement("section");
+          Object.assign(content.style, { width: "100%", maxWidth: "680px" });
+          const heading = document.createElement("h1");
+          heading.textContent = "VisionTrack AI could not load";
+          const detail = document.createElement("pre");
+          detail.textContent = String(message || "A page module failed to load.").slice(0, 1000);
+          Object.assign(detail.style, {
+            overflowWrap: "anywhere",
+            whiteSpace: "pre-wrap",
+            padding: "16px",
+            border: "1px solid #444",
+            background: "#1b1b1b",
+            color: "#fca5a5",
+          });
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Reload App";
+          Object.assign(button.style, {
+            minHeight: "44px",
+            padding: "10px 16px",
+            border: "0",
+            background: "#f5b727",
+            color: "#121212",
+            fontWeight: "700",
+            cursor: "pointer",
+          });
+          button.addEventListener("click", () => window.location.reload());
+          content.append(heading, detail, button);
+          panel.append(content);
+          (document.body || document.documentElement).append(panel);
+        };
+
+        const recover = (message) => {
+          let lastAttempt;
+          try {
+            lastAttempt = Number(sessionStorage.getItem(recoveryKey) || "0");
+            if (lastAttempt && Date.now() - lastAttempt < 30000) {
+              showRecovery(message);
+              return;
+            }
+            sessionStorage.setItem(recoveryKey, String(Date.now()));
+          } catch {
+            showRecovery(message);
+            return;
+          }
+          window.location.reload();
+        };
+
+        window.addEventListener(
+          "vite:preloadError",
+          (event) => {
+            event.preventDefault();
+            recover(event.payload?.message || "A dynamically loaded module could not be fetched.");
+          },
+        );
+        window.addEventListener(
+          "error",
+          (event) => {
+            if (event instanceof ErrorEvent || event.target instanceof HTMLScriptElement) {
+              recover(event.message || "A JavaScript module failed to load.");
+            }
+          },
+          true,
+        );
+        window.addEventListener("unhandledrejection", (event) => {
+          const reason = event.reason;
+          recover(reason instanceof Error ? reason.message : String(reason));
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
