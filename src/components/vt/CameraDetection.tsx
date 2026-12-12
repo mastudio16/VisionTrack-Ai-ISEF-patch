@@ -18,14 +18,15 @@ import {
 import { useLang } from "@/lib/i18n";
 import {
   getActiveReferencePhotos,
+  getPrimaryReferenceProfiles,
   MAX_ACTIVE_REFERENCE_PHOTOS,
+  readCachedDescriptor,
   updateDescriptorManifestHash,
 } from "@/lib/faceDescriptorCache";
 import {
   detectLiveFaces,
   detectLiveHands,
   detectLiveObjects,
-  disposeVisionEngine,
   getDescriptorBank,
   getTensorCount,
   getVisionEngineStatus,
@@ -177,6 +178,7 @@ function cameraLabel(label: string, language: string) {
 
 function getProfileIndexLabel(profile: Profile, entries: IndexedDescriptor[], engineReady: boolean, lang: string) {
   if (!profile.photos.length) return cameraLabel("AWAITING PHOTO", lang);
+  if (profile.custom && entries.length === 0) return cameraLabel("NOT IN LIVE MATCH BANK", lang);
   const activePhotos = getActiveReferencePhotos(profile);
   if (!activePhotos.length) return cameraLabel("NOT IN LIVE MATCH BANK", lang);
   if (!engineReady || entries.length < activePhotos.length) return cameraLabel("INDEXING REFERENCE PHOTOS", lang);
@@ -438,6 +440,7 @@ export function CameraDetection() {
   const lastSightingsRef = useRef(new Map<string, number>());
   const activeMatchEventIdRef = useRef<string | null>(null);
   const baseProfilesRef = useRef<Profile[]>([]);
+  const pendingIdentityRef = useRef<{ profileId: string; frames: number } | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const fpsRef = useRef(0);
@@ -525,12 +528,21 @@ export function CameraDetection() {
     let cancelled = false;
     void (async () => {
       try {
-        await initializeVisionEngine((step, progress) => {
-          if (!cancelled) {
-            setEngineStep(step);
-            setEngineProgress(progress);
-          }
-        });
+        await initializeVisionEngine(
+          (step, progress) => {
+            if (!cancelled) {
+              setEngineStep(step);
+              setEngineProgress(progress);
+            }
+          },
+          (status) => {
+            if (!cancelled) {
+              setEngineStatus(status);
+              updateRuntime({ ...status, tensorCount: getTensorCount() });
+              if (status.faceReady || status.handReady || status.objectReady) setEngineReady(true);
+            }
+          },
+        );
         if (!cancelled) {
           const status = getVisionEngineStatus();
           setEngineStatus(status);
@@ -554,7 +566,7 @@ export function CameraDetection() {
       setEngineStatus(status);
       updateRuntime({ ...status, tensorCount: getTensorCount() });
       elapsed += 500;
-      if ((!status.handLoading && !status.objectLoading) || elapsed >= 90_000) window.clearInterval(timer);
+      if ((!status.faceLoading && !status.handLoading && !status.objectLoading) || elapsed >= 90_000) window.clearInterval(timer);
     }, 500);
     return () => window.clearInterval(timer);
   }, [engineReady, updateRuntime]);
@@ -569,7 +581,7 @@ export function CameraDetection() {
           id: profile.subjectId ?? profile.id,
           subjectName: profile.label ?? profile.subjectName,
           enrolledAt: profile.consentTimestamp ?? profile.enrolledAt,
-          activePhotos: profile.activePhotos,
+          ...(profile.activePhotos ? { activePhotos: profile.activePhotos } : {}),
         }));
         baseProfilesRef.current = seeded;
         const custom = useVisionSession.getState().profiles.map((profile) => ({
@@ -594,10 +606,25 @@ export function CameraDetection() {
         const bank: IndexedDescriptor[] = [];
         setPhotoIndex([]);
         setDescriptorBank([]);
-        for (const profile of allProfiles) {
+        for (const profile of getPrimaryReferenceProfiles(allProfiles)) {
           for (const photo of getActiveReferencePhotos(profile)) {
             if (cancelled) return;
-            bank.push(await indexReferencePhoto(profile.id, profile.subjectName, photo));
+            const cached = await readCachedDescriptor(photo);
+            if (cached) {
+              bank.push({
+                profileId: profile.id,
+                profileName: profile.subjectName,
+                photoPath: photo,
+                descriptor: Float32Array.from(cached),
+                status: "indexed",
+              });
+            } else {
+              while (runningRef.current && !cancelled) {
+                await new Promise((resolve) => window.setTimeout(resolve, 250));
+              }
+              if (cancelled) return;
+              bank.push(await indexReferencePhoto(profile.id, profile.subjectName, photo));
+            }
             if (cancelled) return;
             const currentBank = bank.slice();
             setPhotoIndex(currentBank);
@@ -700,6 +727,7 @@ export function CameraDetection() {
     renderedHandsRef.current = [];
     renderedObjectsRef.current = [];
     matchCacheRef.current = [];
+    pendingIdentityRef.current = null;
     previousFaceBoxesRef.current = [];
     setHands([]);
     setObjects([]);
@@ -836,6 +864,13 @@ export function CameraDetection() {
         throw new Error("Camera video surface is unavailable.");
       }
       streamRef.current = stream;
+      stream.getVideoTracks().forEach((track) => track.addEventListener("ended", () => {
+        if (streamRef.current !== stream) return;
+        runningRef.current = false;
+        setRunning(false);
+        setSourceReady(false);
+        setLiveSignal(false);
+      }, { once: true }));
       if (videoRef.current) {
         activeSourceRef.current = videoRef.current;
         videoRef.current.autoplay = true;
@@ -866,6 +901,7 @@ export function CameraDetection() {
         renderedHandsRef.current = [];
         renderedObjectsRef.current = [];
         matchCacheRef.current = [];
+        pendingIdentityRef.current = null;
         previousFaceBoxesRef.current = [];
         lastLiveCropAtRef.current = 0;
         setLiveSignal(false);
@@ -913,6 +949,7 @@ export function CameraDetection() {
     const source = activeSourceRef.current;
     const canvas = canvasRef.current;
     const stage = stageRef.current;
+    const cameraGeneration = cameraRequestIdRef.current;
     const anyModelReady = engineStatus.faceReady || engineStatus.handReady || engineStatus.objectReady;
     if (!source || !canvas || !stage || !anyModelReady || !sourceReady || !isFrameReady(source)) return;
     const ctx = canvas.getContext("2d");
@@ -922,12 +959,11 @@ export function CameraDetection() {
     let reportedDraw = false;
     let fpsTime = performance.now();
     let active = true;
-    const mobileLite = performanceMode === "LITE" || (performanceMode === "AUTO" && touchMobile);
-    const faceInterval = performanceMode === "LITE" ? 500 : 250;
-    const descriptorInterval = performanceMode === "LITE" ? 1500 : 700;
-    const handInterval = performanceMode === "LITE" ? 180 : 60;
-    const objectInterval = performanceMode === "LITE" ? 700 : 350;
-    const inferenceWidth = mobileLite ? 320 : 416;
+    const faceInterval = performanceMode === "LITE" ? 600 : 300;
+    const descriptorInterval = performanceMode === "LITE" ? 1800 : 900;
+    const handInterval = performanceMode === "LITE" ? 140 : 70;
+    const objectInterval = performanceMode === "LITE" ? 800 : 400;
+    const inferenceWidth = touchMobile ? 320 : 416;
 
     const syncCanvasGeometry = () => {
       const { width, height } = getFrameDimensions(source);
@@ -1005,7 +1041,7 @@ export function CameraDetection() {
     };
 
     const runFaceInference = (now: number) => {
-      if (!active || !runningRef.current || !engineStatus.faceReady || faceBusyRef.current || tensorflowBusyRef.current) return;
+      if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current || !isFrameReady(source) || !engineStatus.faceReady || faceBusyRef.current || tensorflowBusyRef.current) return;
       faceBusyRef.current = true;
       tensorflowBusyRef.current = true;
       const start = performance.now();
@@ -1014,7 +1050,7 @@ export function CameraDetection() {
         || matchCacheRef.current.length < overlayFacesRef.current.length;
       if (includeDescriptors) lastDescriptorAtRef.current = now;
       void detectLiveFaces(source, includeDescriptors, inferenceWidth).then((faces) => {
-        if (!active || !runningRef.current) return;
+        if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
         const elapsed = Math.round(performance.now() - start);
         setFaceCount(faces.length);
         setLandmarkCount(faces.reduce((total, face) => total + face.landmarks.positions.length, 0));
@@ -1070,9 +1106,28 @@ export function CameraDetection() {
         const candidates = overlayFacesRef.current
           .filter(({ match }) => !!match)
           .sort((a, b) => b.similarity - a.similarity);
-        const tracked = currentMatch
-          ? candidates.find(({ match }) => match?.profileId === currentMatch.profileId) ?? candidates[0]
-          : candidates[0];
+        let tracked = candidates[0];
+        if (currentMatch && tracked?.match && tracked.match.profileId !== currentMatch.profileId) {
+          const pending = pendingIdentityRef.current;
+          pendingIdentityRef.current = pending?.profileId === tracked.match.profileId
+            ? { profileId: pending.profileId, frames: pending.frames + 1 }
+            : { profileId: tracked.match.profileId, frames: 1 };
+          if (pendingIdentityRef.current.frames < 2) {
+            tracked = candidates.find(({ match }) => match?.profileId === currentMatch.profileId);
+            if (!tracked) {
+              setLiveSignal(false);
+              return;
+            }
+          } else {
+            pendingIdentityRef.current = null;
+            if (tracked.similarity < threshold || tracked.sharpness < 20) {
+              setLiveSignal(false);
+              return;
+            }
+          }
+        } else {
+          pendingIdentityRef.current = null;
+        }
         if (!tracked?.match || (!currentMatch && (tracked.similarity < threshold || tracked.sharpness < 20))) {
           setLiveSignal(false);
           return;
@@ -1107,7 +1162,7 @@ export function CameraDetection() {
           peakRef.current = liveMatch;
         }
       }).catch((caught) => {
-        if (!active || !runningRef.current) return;
+        if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
         const message = caught instanceof Error ? caught.message : "Live face inference failed";
         console.error("Live face inference error:", caught);
         setInferenceError(message);
@@ -1119,11 +1174,11 @@ export function CameraDetection() {
     };
 
     const runHandInference = (now: number) => {
-      if (!active || !runningRef.current || !engineStatus.handReady || handBusyRef.current) return;
+      if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current || !isFrameReady(source) || !engineStatus.handReady || handBusyRef.current) return;
       handBusyRef.current = true;
       const start = performance.now();
-      void detectLiveHands(source, now, mobileLite ? 320 : 416).then((nextHands) => {
-        if (!active || !runningRef.current) return;
+      void detectLiveHands(source, now, inferenceWidth).then((nextHands) => {
+        if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
         recordInference(Math.round(performance.now() - start), { hands: nextHands.length });
         renderedHandsRef.current = nextHands.map((hand, handIndex) => ({
           ...hand,
@@ -1141,7 +1196,7 @@ export function CameraDetection() {
         nextHands.forEach((hand) => logSighting("HAND", `${hand.handedness} hand · ${hand.gesture}`, hand.confidence * 100));
         setEntities(buildDetectedEntities(overlayFacesRef.current, renderedHandsRef.current, renderedObjectsRef.current));
       }).catch((caught) => {
-        if (!active || !runningRef.current) return;
+        if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
         const message = caught instanceof Error ? caught.message : "Live hand inference failed";
         setInferenceError(message);
       }).finally(() => {
@@ -1150,12 +1205,12 @@ export function CameraDetection() {
     };
 
     const runObjectInference = () => {
-      if (!active || !runningRef.current || !engineStatus.objectReady || objectBusyRef.current || tensorflowBusyRef.current) return;
+      if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current || !isFrameReady(source) || !engineStatus.objectReady || objectBusyRef.current || tensorflowBusyRef.current) return;
       objectBusyRef.current = true;
       tensorflowBusyRef.current = true;
       const start = performance.now();
-      void detectLiveObjects(source, mobileLite ? 320 : 416).then((nextObjects) => {
-        if (!active || !runningRef.current) return;
+      void detectLiveObjects(source, inferenceWidth).then((nextObjects) => {
+        if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
         const vehicles = nextObjects.filter((object) => VEHICLE_CLASSES.has(object.className));
         const devices = nextObjects.filter((object) => DEVICE_CLASSES.has(object.className));
         const otherObjects = nextObjects.filter((object) => !VEHICLE_CLASSES.has(object.className) && !DEVICE_CLASSES.has(object.className));
@@ -1185,7 +1240,7 @@ export function CameraDetection() {
         });
         setEntities(buildDetectedEntities(overlayFacesRef.current, renderedHandsRef.current, renderedObjectsRef.current));
       }).catch((caught) => {
-        if (!active || !runningRef.current) return;
+        if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
         const message = caught instanceof Error ? caught.message : "Live object inference failed";
         setInferenceError(message);
       }).finally(() => {
@@ -1199,7 +1254,7 @@ export function CameraDetection() {
     const objectTimer = window.setInterval(runObjectInference, objectInterval);
 
     const tick = (now: number) => {
-      if (!active || !runningRef.current) return;
+      if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
       if (isFrameReady(source)) {
         syncCanvasGeometry();
         const { width, height } = getFrameDimensions(source);
@@ -1317,7 +1372,7 @@ export function CameraDetection() {
         ctx.strokeRect(10, Math.max(10, canvas.height - 34), 330, 24);
         ctx.font = "10px JetBrains Mono, monospace";
         ctx.fillStyle = "#10B981";
-        ctx.fillText(`LIVE ${fpsRef.current} FPS · ${latencyRef.current} ms · ${meshPoints + renderedHandsRef.current.length * 21} MESH PTS`, 18, canvas.height - 18, 315);
+        ctx.fillText(`RENDER ${fpsRef.current} FPS · AI ${latencyRef.current} ms · ${meshPoints + renderedHandsRef.current.length * 21} MESH PTS`, 18, canvas.height - 18, 315);
         ctx.restore();
         drawnFrames += 1;
         if (!reportedDraw) {
@@ -1372,6 +1427,7 @@ export function CameraDetection() {
       photos: urls,
       custom: true,
     };
+    updateDescriptorManifestHash([...profiles, profile]);
     setProfiles((current) => [...current, profile]);
     upsertStoredProfile({
       id,
@@ -1393,7 +1449,7 @@ export function CameraDetection() {
       }
     }
     setDescriptorBank([...bank]);
-  }, [consent, profiles.length, t, upsertStoredProfile]);
+  }, [consent, profiles, t, upsertStoredProfile]);
 
   const captureForEnrollment = useCallback(() => {
     if (!consent) {
@@ -1451,6 +1507,7 @@ export function CameraDetection() {
     }
     recordSessionConfirmation();
     activeMatchRef.current = null;
+    pendingIdentityRef.current = null;
     setActiveMatch(null);
     setLiveSignal(false);
     peakRef.current = null;
@@ -1460,6 +1517,7 @@ export function CameraDetection() {
   const dismissMatch = useCallback(() => {
     if (activeMatchEventIdRef.current) updateEventStatus(activeMatchEventIdRef.current, "ARCHIVED");
     activeMatchRef.current = null;
+    pendingIdentityRef.current = null;
     setActiveMatch(null);
     setLiveSignal(false);
     peakRef.current = null;
@@ -1480,7 +1538,17 @@ export function CameraDetection() {
     `${profile.subjectName} ${profile.id}`.toLowerCase().includes(filter.toLowerCase()),
   );
   const indexedCount = photoIndex.filter((item) => item.status === "indexed").length;
-  const referencePhotoCount = profiles.reduce((total, profile) => total + getActiveReferencePhotos(profile).length, 0);
+  const referencePhotoCount = profiles.reduce((total, profile) => {
+    if (profile.id !== "VT-OPT-MN01" && profile.id !== "VT-OPT-AW02" && !photoIndex.some((entry) => entry.profileId === profile.id)) return total;
+    return total + getActiveReferencePhotos(profile).length;
+  }, 0);
+  const sourceIsLive = running && sourceReady && (cameraSource === "local"
+    ? !!videoRef.current
+      && videoRef.current.readyState >= 2
+      && !videoRef.current.paused
+      && !!streamRef.current?.active
+      && streamRef.current.getVideoTracks().some((track) => track.readyState === "live")
+    : !!imageRef.current?.complete && (imageRef.current.naturalWidth > 0) && (imageRef.current.naturalHeight > 0));
   const performanceLabel = lang === "ar"
     ? `وضع الأداء: ${performanceMode}${performanceMode === "AUTO" ? ` (${touchMobile ? "هاتف" : "حاسوب"})` : ""}`
     : `PERFORMANCE MODE: ${performanceMode}${performanceMode === "AUTO" ? ` (${touchMobile ? "MOBILE" : "DESKTOP"})` : ""}`;
@@ -1492,10 +1560,10 @@ export function CameraDetection() {
       const size = getFrameDimensions(source);
       return size.width && size.height ? `${size.width}x${size.height}` : "CONNECTING";
     })()
-    : captureResolution;
+    : touchMobile ? "640x480" : captureResolution;
 
   return (
-    <div className="fixed inset-x-0 top-16 bottom-0 z-30 grid grid-cols-1 items-start overflow-x-hidden overflow-y-auto bg-[#121212] text-foreground lg:grid-cols-[260px_minmax(0,1fr)_300px] lg:items-stretch lg:overflow-hidden">
+    <div className="fixed inset-x-0 top-16 bottom-0 z-30 grid grid-cols-1 grid-rows-[auto_auto_auto] items-start overflow-x-hidden overflow-y-auto bg-[#121212] text-foreground lg:grid-rows-1 lg:grid-cols-[260px_minmax(0,1fr)_300px] lg:items-stretch lg:overflow-hidden">
       <aside className="order-3 hidden min-h-0 flex-col border-e border-[#2A2A2A] bg-[#141414] lg:order-1 lg:flex">
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#2A2A2A] px-3">
           <div>
@@ -1598,7 +1666,7 @@ export function CameraDetection() {
         </div>
       </aside>
 
-      <main className="order-1 flex min-h-0 w-full min-w-0 flex-col bg-[#121212] lg:order-2">
+      <main className="relative z-0 order-1 flex min-h-0 w-full min-w-0 flex-col bg-[#121212] lg:order-2">
         <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-[#2A2A2A] px-2 py-1.5 lg:h-12 lg:flex-nowrap lg:gap-2 lg:overflow-hidden lg:px-3 lg:py-0">
           {!running ? (
             <button aria-label={cameraLabel("START CAMERA DETECTION", lang)} disabled={!engineReady} onClick={() => void startCamera()} className={`${mono} flex h-9 items-center gap-2 rounded-sm bg-[#F5B727] px-4 font-bold text-black disabled:cursor-not-allowed disabled:opacity-50`}>
@@ -1618,7 +1686,11 @@ export function CameraDetection() {
             <option value="esp32">{cameraLabel("ESP32-CAM IP STREAM", lang)}</option>
           </select>
           {cameraSource === "local" ? (
-            <select value={deviceId} onChange={(event) => setDeviceId(event.target.value)} className="h-9 min-w-32 border border-[#2A2A2A] bg-[#1B1B1B] px-2 font-mono text-[10px] uppercase outline-none">
+            <select value={deviceId} onChange={(event) => {
+              if (runningRef.current || isStartingRef.current) stopCamera();
+              setDeviceId(event.target.value);
+              setError("");
+            }} className="h-9 min-w-32 border border-[#2A2A2A] bg-[#1B1B1B] px-2 font-mono text-[10px] uppercase outline-none">
               {devices.map((device, index) => (
                 <option key={device.deviceId} value={device.deviceId}>{device.label || `WEBCAM ${index + 1}`}</option>
               ))}
@@ -1638,9 +1710,9 @@ export function CameraDetection() {
             </select>
           )}
           <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 text-muted-foreground sm:inline-flex`}>{resolution}</span>
-          <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 ${engineStatus.faceReady ? "text-[#10B981]" : "text-[#EF4444]"} lg:inline-flex`}>FACE: {engineStatus.faceReady ? "READY" : "LOADING"}</span>
-          <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 ${engineStatus.handReady ? "text-[#10B981]" : "text-[#EF4444]"} lg:inline-flex`}>HANDS: {engineStatus.handReady ? "READY" : "UNAVAILABLE"}</span>
-          <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 ${engineStatus.objectReady ? "text-[#10B981]" : "text-[#EF4444]"} lg:inline-flex`}>OBJECTS: {engineStatus.objectReady ? "READY" : "UNAVAILABLE"}</span>
+          <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 ${engineStatus.faceReady ? "text-[#10B981]" : engineStatus.faceLoading ? "text-[#F5B727]" : "text-[#EF4444]"} lg:inline-flex`}>FACE: {engineStatus.faceReady ? "READY" : engineStatus.faceLoading ? "LOADING" : "UNAVAILABLE"}</span>
+          <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 ${engineStatus.handReady ? "text-[#10B981]" : engineStatus.handLoading ? "text-[#F5B727]" : "text-[#EF4444]"} lg:inline-flex`}>HANDS: {engineStatus.handReady ? "READY" : engineStatus.handLoading ? "LOADING" : "UNAVAILABLE"}</span>
+          <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 ${engineStatus.objectReady ? "text-[#10B981]" : engineStatus.objectLoading ? "text-[#F5B727]" : "text-[#EF4444]"} lg:inline-flex`}>OBJECTS: {engineStatus.objectReady ? "READY" : engineStatus.objectLoading ? "LOADING" : "UNAVAILABLE"}</span>
           <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 text-[#F5B727] lg:inline-flex`}>REFERENCE BANK: {indexedCount}/{referencePhotoCount} INDEXED</span>
           <span className={`${mono} hidden lg:inline-flex ${running ? "text-[#10B981]" : "text-muted-foreground"}`}>{running ? "● LIVE INFERENCE" : "○ STANDBY"}</span>
           <button onClick={cyclePerformanceMode} className={`${mono} max-w-full truncate border border-[#F5B727]/40 px-2 py-1 text-[#F5B727]`} aria-label="Change performance mode">{performanceLabel}</button>
@@ -1659,7 +1731,7 @@ export function CameraDetection() {
             </div>
           </div>
         ) : (
-          <div className="relative aspect-[4/3] w-full shrink-0 p-3 lg:aspect-auto lg:min-h-0 lg:flex-1">
+          <div className="relative aspect-[4/3] w-full shrink-0 p-0 lg:aspect-auto lg:min-h-0 lg:flex-1 lg:p-3">
             <div ref={stageRef} className="relative h-full w-full overflow-hidden border border-[#2A2A2A] bg-[#0D0D0D]">
               <video
                 ref={videoRef}
@@ -1667,10 +1739,12 @@ export function CameraDetection() {
                 playsInline
                 muted
                 onLoadedData={() => {
-                  if (videoRef.current?.readyState >= 2) setSourceReady(true);
+                  const video = videoRef.current;
+                  if (video && video.readyState >= 2) setSourceReady(true);
                 }}
                 onPlaying={() => {
-                  if (videoRef.current?.readyState >= 2 && !videoRef.current.paused) {
+                  const video = videoRef.current;
+                  if (video && video.readyState >= 2 && !video.paused) {
                     setSourceReady(true);
                     setError("");
                   }
@@ -1679,7 +1753,7 @@ export function CameraDetection() {
                     setRunning(true);
                   }
                 }}
-                className={`absolute inset-0 h-full w-full object-contain ${cameraSource === "local" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
+                className={`absolute inset-0 h-full w-full object-cover lg:object-contain ${cameraSource === "local" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
               />
               <img
                 ref={imageRef}
@@ -1704,11 +1778,11 @@ export function CameraDetection() {
                     setError("ESP32-CAM reconnect failed. Returned to integrated camera selection.");
                   }
                 }}
-                className={`absolute inset-0 h-full w-full object-contain ${cameraSource === "esp32" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
+                className={`absolute inset-0 h-full w-full object-cover lg:object-contain ${cameraSource === "esp32" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
               />
-              <canvas ref={canvasRef} className="pointer-events-none absolute z-30" />
+              <canvas ref={canvasRef} className="pointer-events-none absolute z-10" />
               {cameraSource === "local" && (
-                <button onClick={flipCamera} className="absolute right-5 top-5 z-50 border border-[#F5B727]/70 bg-[#0D0D0D]/90 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-[#F5B727] lg:hidden">
+                <button onClick={flipCamera} className="absolute right-2.5 top-2.5 z-20 border border-[#F5B727]/70 bg-[#0D0D0D]/70 px-2.5 py-2 font-mono text-[10px] uppercase tracking-wider text-[#F5B727] backdrop-blur-md lg:hidden">
                     {lang === "ar" ? `قلب الكاميرا · ${facingMode === "user" ? "أمامي" : "خلفي"}` : `FLIP CAMERA · ${facingMode === "user" ? "FRONT" : "REAR"}`}
                 </button>
               )}
@@ -1738,7 +1812,7 @@ export function CameraDetection() {
 
         <div className="grid min-h-14 shrink-0 grid-cols-4 border-t border-[#2A2A2A] bg-[#141414] lg:grid-cols-8">
           {[
-            ["INFERENCE FPS", `${fps} FPS`],
+            ["RENDER FPS", `${fps} FPS`],
             ["LATENCY", `${latency} ms`],
             ["FACES IN FRAME", String(faceCount).padStart(2, "0")],
             ["HANDS / JOINTS", `${handCount} / ${handCount * 21}`],
@@ -1755,7 +1829,7 @@ export function CameraDetection() {
         </div>
       </main>
 
-      <aside className="order-2 flex w-full min-w-0 flex-col border-s border-[#2A2A2A] bg-[#141414] lg:order-3 lg:min-h-0">
+      <aside className="relative z-10 order-2 flex w-full min-w-0 flex-col border-y border-[#2A2A2A] bg-[#141414] lg:order-3 lg:min-h-0 lg:border-y-0">
         <div className="flex h-12 shrink-0 items-center border-b border-[#2A2A2A] px-3">
           <span className={`${mono}`}>{cameraLabel("MATCH COMPARISON & OPERATOR REVIEW", lang)}</span>
         </div>
@@ -1779,7 +1853,7 @@ export function CameraDetection() {
                       aria-label="Live mirrored face crop"
                       className="h-full w-full"
                     />
-                    {!liveSignal && (
+                    {!sourceIsLive && (
                       <div className="absolute inset-0 grid place-items-center bg-[#0D0D0D]/60 text-center">
                         <div>
                           <span className={`${mono} border border-[#F5B727]/50 bg-[#0D0D0D]/90 px-2 py-1 text-[#F5B727]`}>{cameraLabel("SIGNAL LOST", lang)}</span>

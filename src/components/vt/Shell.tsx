@@ -1,4 +1,4 @@
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Menu, X } from "lucide-react";
@@ -11,8 +11,6 @@ import { useAuth } from "@/lib/auth";
 export function Navbar() {
   const { t, lang, setLang } = useLang();
   const { user, logout } = useAuth();
-  const navigate = useNavigate();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [open, setOpen] = useState(false);
   const links = [
     { to: "/", label: t("Overview", "نظرة عامة") },
@@ -24,15 +22,13 @@ export function Navbar() {
     { to: "/registry", label: t("Registry", "السجل الآمن") },
     { to: "/security", label: t("Security", "الأمان") },
   ] as const;
-  const currentLink = links.find((link) => pathname === link.to || (link.to !== "/" && pathname.startsWith(`${link.to}/`)))
-    ?? links.find((link) => link.to === (pathname.startsWith("/dashboard") ? "/dashboard" : pathname.startsWith("/our-devices") ? "/devices" : "/"));
   return (
     <>
     <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:gap-6 sm:px-6">
-        <Link to="/" className="flex min-w-0 shrink-0 items-center gap-2.5" aria-label="VisionTrack AI home">
+      <div className="mx-auto flex h-16 max-w-7xl items-center gap-2 px-3 sm:gap-6 sm:px-6">
+        <Link to="/" className="flex min-w-0 shrink-0 items-center gap-1.5" aria-label="VisionTrack AI home">
           <Logo />
-          <span className="hidden text-lg font-bold tracking-tight min-[400px]:inline">VisionTrack<span className="text-primary"> AI</span></span>
+          <span className="text-sm font-bold tracking-tight sm:text-lg">VisionTrack<span className="text-primary"> AI</span></span>
           <span dir="ltr" className="rounded-sm border border-primary/50 px-1 font-mono text-[10px] uppercase leading-4 text-primary">v2</span>
         </Link>
         <nav className="ms-auto hidden items-center gap-1 xl:flex" aria-label="Main">
@@ -42,27 +38,11 @@ export function Navbar() {
             </Link>
           ))}
         </nav>
-        <div className="ms-auto flex min-w-0 items-center gap-2 sm:gap-3 xl:ms-0">
-          <div className="hidden shrink-0 whitespace-nowrap items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-success lg:inline-flex">
+        <div className="ms-auto flex min-w-0 items-center gap-1.5 sm:gap-3 xl:ms-0">
+          <div className="flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[8px] uppercase tracking-wider text-success sm:gap-2 sm:text-[10px] sm:tracking-widest">
             <span className="relative flex h-2 w-2"><span className="absolute inset-0 rounded-full bg-success animate-ping-soft" /><span className="relative h-2 w-2 rounded-full bg-success" /></span>
-            {t("System Online", "النظام متصل")}
+            <span>{t("System Online", "النظام متصل")}</span>
           </div>
-          <select
-            aria-label={t("Navigate to page", "الانتقال إلى صفحة")}
-            value={currentLink?.to ?? "/"}
-            onChange={(event) => {
-              const target = event.target.value;
-              if (target === "/login") void navigate({ to: "/login" });
-              else {
-                const link = links.find((item) => item.to === target);
-                if (link) void navigate({ to: link.to });
-              }
-            }}
-            className="h-8 min-w-0 max-w-[132px] flex-1 border border-border bg-card px-1.5 font-mono text-[9px] uppercase xl:hidden"
-          >
-            {links.map((link) => <option key={link.to} value={link.to}>{link.label}</option>)}
-            {!user && <option value="/login">{t("Sign in", "تسجيل الدخول")}</option>}
-          </select>
           {user ? (
             <button onClick={() => void logout()} className={`${btnClass("outline", "sm")} hidden shrink-0 whitespace-nowrap items-center justify-center px-3.5 py-1.5 xl:inline-flex`}>
               {t("Sign out", "تسجيل الخروج")}
@@ -76,7 +56,7 @@ export function Navbar() {
           <button onClick={() => setLang(lang === "en" ? "ar" : "en")} className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap px-3 py-1.5`} aria-label="Toggle language">
             {lang === "en" ? "عربي" : "EN"}
           </button>
-          <button className="hidden h-11 w-11 shrink-0 place-items-center sm:grid xl:hidden" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>
+          <button className="grid h-10 w-10 shrink-0 place-items-center border border-border xl:hidden" onClick={() => setOpen(!open)} aria-label={t("Menu", "القائمة")} aria-expanded={open}>
             {open ? <X /> : <Menu />}
           </button>
         </div>
@@ -109,12 +89,12 @@ export function Navbar() {
               </div>
               <div className="flex-1 overflow-y-auto py-3">
                 {links.map((l) => (
-                  <Link key={l.to} to={l.to} onClick={() => setOpen(false)} className={`block px-6 py-2.5 font-mono text-sm uppercase text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground ${lang === "ar" ? "" : "tracking-wider"}`} activeProps={{ className: "border-s-2 border-primary bg-primary/5 text-primary" }}>
+                  <Link key={l.to} to={l.to} onClick={() => setOpen(false)} className={`block min-h-11 px-6 py-3 font-mono text-sm uppercase text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground ${lang === "ar" ? "" : "tracking-wider"}`} activeProps={{ className: "border-s-2 border-primary bg-primary/5 text-primary" }}>
                     {l.label}
                   </Link>
                 ))}
-                {!user && <Link to="/login" onClick={() => setOpen(false)} className="block px-6 py-2.5 font-mono text-sm uppercase text-primary">{t("Sign in", "تسجيل الدخول")}</Link>}
-                {user && <button onClick={() => { setOpen(false); void logout(); }} className="block w-full px-6 py-2.5 text-start font-mono text-sm uppercase text-primary">{t("Sign out", "تسجيل الخروج")}</button>}
+                {!user && <Link to="/login" onClick={() => setOpen(false)} className="block min-h-11 px-6 py-3 font-mono text-sm uppercase text-primary">{t("Sign in", "تسجيل الدخول")}</Link>}
+                {user && <button onClick={() => { setOpen(false); void logout(); }} className="block min-h-11 w-full px-6 py-3 text-start font-mono text-sm uppercase text-primary">{t("Sign out", "تسجيل الخروج")}</button>}
               </div>
               <div className="mt-auto space-y-4 border-t border-border p-5">
                 <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-success">

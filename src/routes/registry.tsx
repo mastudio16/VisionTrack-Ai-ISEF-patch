@@ -128,7 +128,7 @@ function CameraReferenceRegistry() {
           optInVerified: profile.optInVerified === true || profile.consentGranted === true,
           consentTimestamp: String(profile.consentTimestamp ?? profile.enrolledAt ?? ""),
           photos: Array.isArray(profile.photos) ? profile.photos.map(String) : [],
-          activePhotos: Array.isArray(profile.activePhotos) ? profile.activePhotos.map(String) : undefined,
+          ...(Array.isArray(profile.activePhotos) ? { activePhotos: profile.activePhotos.map(String) } : {}),
           custom: false as const,
         }));
         setSeededProfiles(parsed);

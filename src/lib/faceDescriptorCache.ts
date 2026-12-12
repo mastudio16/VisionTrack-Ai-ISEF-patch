@@ -10,6 +10,7 @@ const DB_NAME = "visiontrack-face-descriptors";
 const STORE_NAME = "descriptors";
 const MANIFEST_HASH_KEY = "visiontrack.referenceManifestHash";
 const LOCAL_DESCRIPTOR_PREFIX = "visiontrack.faceDescriptor.v1:";
+const PRIMARY_PROFILE_IDS = new Set(["VT-OPT-MN01", "VT-OPT-AW02"]);
 export const MAX_ACTIVE_REFERENCE_PHOTOS = 3;
 let dbPromise: Promise<IDBDatabase> | null = null;
 let activeManifestHash = "";
@@ -44,6 +45,10 @@ export function getActiveReferencePhotos(profile: ManifestProfile): string[] {
   if (!isPinnedProfile && !profile.custom) return [];
   const selectedPhotos = profile.activePhotos?.filter((photo) => profile.photos.includes(photo)) ?? profile.photos;
   return selectedPhotos.slice(0, MAX_ACTIVE_REFERENCE_PHOTOS);
+}
+
+export function getPrimaryReferenceProfiles<T extends ManifestProfile>(profiles: readonly T[]): T[] {
+  return profiles.filter((profile) => PRIMARY_PROFILE_IDS.has(profile.id));
 }
 
 function openCacheDb(): Promise<IDBDatabase> {
@@ -162,7 +167,7 @@ export async function getCachedDescriptorPaths(photoPaths: string[]): Promise<Se
 
 export function updateDescriptorManifestHash(profiles: ManifestProfile[]): string {
   const manifest = profiles
-    .map((profile) => `${profile.id}:${[...profile.photos].sort().join(",")}`)
+    .map((profile) => `${profile.id}:${[...profile.photos].sort().join(",")}:active:${[...(profile.activePhotos ?? [])].sort().join(",")}`)
     .sort()
     .join("|");
   const value = hashString(manifest);

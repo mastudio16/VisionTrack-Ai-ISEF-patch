@@ -36,6 +36,7 @@ export type VisionEngineStatus = {
   faceReady: boolean;
   handReady: boolean;
   objectReady: boolean;
+  faceLoading: boolean;
   handLoading: boolean;
   objectLoading: boolean;
   backend: string;
@@ -76,6 +77,7 @@ const visionStatus: VisionEngineStatus = {
   faceReady: false,
   handReady: false,
   objectReady: false,
+  faceLoading: false,
   handLoading: false,
   objectLoading: false,
   backend: "LOADING",
@@ -208,20 +210,26 @@ export function visualSimilarity(distance: number): number {
   return Math.max(0, 40 - ((distance - 0.68) / 0.32) * 40);
 }
 
-export async function initializeVisionEngine(onProgress: ProgressCallback): Promise<void> {
+export async function initializeVisionEngine(
+  onProgress: ProgressCallback,
+  onModelStatus?: (status: VisionEngineStatus) => void,
+): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       visionStatus.faceReady = false;
       visionStatus.handReady = false;
       visionStatus.objectReady = false;
+      visionStatus.faceLoading = true;
       visionStatus.handLoading = true;
       visionStatus.objectLoading = true;
       visionStatus.backend = "INITIALIZING";
       visionStatus.warnings = [];
+      faceInitializationPromise = null;
       const warmupCanvas = document.createElement("canvas");
       warmupCanvas.width = 224;
       warmupCanvas.height = 224;
       warmupCanvas.getContext("2d")?.fillRect(0, 0, warmupCanvas.width, warmupCanvas.height);
+      const notifyStatus = () => onModelStatus?.(getVisionEngineStatus());
 
       const handTask = withRetryTimeout(
         "LOADING LOCAL HAND LANDMARKER",
@@ -234,9 +242,11 @@ export async function initializeVisionEngine(onProgress: ProgressCallback): Prom
         22_000,
       ).then(() => {
         visionStatus.handLoading = false;
+        notifyStatus();
       }).catch((error: unknown) => {
         visionStatus.handLoading = false;
         visionStatus.warnings.push(error instanceof Error ? error.message : "Hand landmark detector is unavailable");
+        notifyStatus();
         throw error;
       });
 
@@ -271,8 +281,12 @@ export async function initializeVisionEngine(onProgress: ProgressCallback): Prom
         });
         await faceapi.detectAllFaces(warmupCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.28 }));
         visionStatus.faceReady = true;
+        visionStatus.faceLoading = false;
+        notifyStatus();
       }).catch((error: unknown) => {
+        visionStatus.faceLoading = false;
         visionStatus.warnings.push(error instanceof Error ? error.message : "Face detector is unavailable");
+        notifyStatus();
         throw error;
       });
       faceInitializationPromise = faceTask;
@@ -296,9 +310,11 @@ export async function initializeVisionEngine(onProgress: ProgressCallback): Prom
         cocoModel = loadedModel;
         visionStatus.objectReady = true;
         visionStatus.objectLoading = false;
+        notifyStatus();
       }).catch((error: unknown) => {
         visionStatus.objectLoading = false;
         visionStatus.warnings.push(error instanceof Error ? error.message : "COCO-SSD object detector is unavailable");
+        notifyStatus();
         throw error;
       });
 
@@ -387,14 +403,15 @@ export async function detectLiveObjects(input: VisionInput, maxWidth = 416): Pro
   const width = Math.max(1, Math.round(dimensions.width * scale));
   const height = Math.max(1, Math.round(dimensions.height * scale));
   if (!objectInputCanvas) objectInputCanvas = document.createElement("canvas");
-  if (objectInputCanvas.width !== width || objectInputCanvas.height !== height) {
-    objectInputCanvas.width = width;
-    objectInputCanvas.height = height;
+  const canvas = objectInputCanvas;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
   }
-  const ctx = objectInputCanvas.getContext("2d");
+  const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Unable to create the local COCO-SSD input canvas");
   ctx.drawImage(input, 0, 0, width, height);
-  const inputTensor = tf.tidy(() => tf.browser.fromPixels(objectInputCanvas));
+  const inputTensor = tf.tidy(() => tf.browser.fromPixels(canvas));
   let detections: cocoSsd.DetectedObject[];
   try {
     detections = await cocoModel.detect(inputTensor, 8, 0.5);
@@ -424,8 +441,13 @@ export function disposeVisionEngine() {
   cocoModel = null;
   objectInputCanvas = null;
   faceInputCanvas = null;
+  faceInitializationPromise = null;
+  visionStatus.faceReady = false;
+  visionStatus.faceLoading = false;
   visionStatus.handReady = false;
+  visionStatus.handLoading = false;
   visionStatus.objectReady = false;
+  visionStatus.objectLoading = false;
   initPromise = null;
 }
 
