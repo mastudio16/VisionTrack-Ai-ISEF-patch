@@ -394,7 +394,13 @@ export async function detectLiveObjects(input: VisionInput, maxWidth = 416): Pro
   const ctx = objectInputCanvas.getContext("2d");
   if (!ctx) throw new Error("Unable to create the local COCO-SSD input canvas");
   ctx.drawImage(input, 0, 0, width, height);
-  const detections = await cocoModel.detect(objectInputCanvas, 8, 0.5);
+  const inputTensor = tf.tidy(() => tf.browser.fromPixels(objectInputCanvas));
+  let detections: cocoSsd.DetectedObject[];
+  try {
+    detections = await cocoModel.detect(inputTensor, 8, 0.5);
+  } finally {
+    inputTensor.dispose();
+  }
   const inverseScale = 1 / scale;
   return detections.map(({ bbox, class: className, score }) => ({
     bbox: {

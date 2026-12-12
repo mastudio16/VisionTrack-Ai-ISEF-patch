@@ -16,7 +16,11 @@ import {
   X,
 } from "lucide-react";
 import { useLang } from "@/lib/i18n";
-import { updateDescriptorManifestHash } from "@/lib/faceDescriptorCache";
+import {
+  getActiveReferencePhotos,
+  MAX_ACTIVE_REFERENCE_PHOTOS,
+  updateDescriptorManifestHash,
+} from "@/lib/faceDescriptorCache";
 import {
   detectLiveFaces,
   detectLiveHands,
@@ -29,6 +33,7 @@ import {
   initializeVisionEngine,
   matchDescriptor,
   setDescriptorBank,
+  waitForFaceModel,
   type IndexedDescriptor,
   type LiveFaceLandmarks,
   type LiveHand,
@@ -45,6 +50,8 @@ type Profile = {
   consentGranted: boolean;
   enrolledAt: string;
   photos: string[];
+  activePhotos?: string[];
+  custom?: boolean;
   subjectId?: string;
   label?: string;
   consentTimestamp?: string;
@@ -140,6 +147,7 @@ const CAMERA_AR: Record<string, string> = {
   "INDEXED · 128-D READY": "مفهرس · جاهز 128-D",
   "NO FACE DETECTED": "لم يُكتشف وجه",
   "AWAITING PHOTO": "بانتظار صورة",
+  "NOT IN LIVE MATCH BANK": "غير مضاف إلى قاعدة المطابقة المباشرة",
   "INTEGRATED CAMERA": "الكاميرا المدمجة",
   "ESP32-CAM IP STREAM": "بث ESP32-CAM عبر IP",
   "MATCH COMPARISON & OPERATOR REVIEW": "مقارنة التشابه ومراجعة المشغّل",
@@ -169,9 +177,13 @@ function cameraLabel(label: string, language: string) {
 
 function getProfileIndexLabel(profile: Profile, entries: IndexedDescriptor[], engineReady: boolean, lang: string) {
   if (!profile.photos.length) return cameraLabel("AWAITING PHOTO", lang);
-  if (!engineReady || entries.length < profile.photos.length) return cameraLabel("INDEXING REFERENCE PHOTOS", lang);
+  const activePhotos = getActiveReferencePhotos(profile);
+  if (!activePhotos.length) return cameraLabel("NOT IN LIVE MATCH BANK", lang);
+  if (!engineReady || entries.length < activePhotos.length) return cameraLabel("INDEXING REFERENCE PHOTOS", lang);
   return cameraLabel(
-    entries.every((entry) => entry.status === "indexed") ? "INDEXED · 128-D READY" : "NO FACE DETECTED",
+    entries.length === activePhotos.length && entries.every((entry) => entry.status === "indexed")
+      ? "INDEXED · 128-D READY"
+      : "NO FACE DETECTED",
     lang,
   );
 }
@@ -398,20 +410,20 @@ export function CameraDetection() {
   const liveCaptureCanvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const isStartingRef = useRef(false);
+  const cameraRequestIdRef = useRef(0);
   const rafRef = useRef<number>(0);
   const faceBusyRef = useRef(false);
   const handBusyRef = useRef(false);
   const objectBusyRef = useRef(false);
+  const tensorflowBusyRef = useRef(false);
   const overlayFacesRef = useRef<OverlayFace[]>([]);
   const renderedHandsRef = useRef<LiveHand[]>([]);
   const renderedObjectsRef = useRef<LiveObject[]>([]);
   const emaRef = useRef<number[]>([]);
   const matchCacheRef = useRef<Array<MatchResult | null>>([]);
   const previousFaceBoxesRef = useRef<Array<{ x: number; y: number; width: number; height: number }>>([]);
-  const lastFaceAtRef = useRef(0);
   const lastDescriptorAtRef = useRef(0);
-  const lastHandAtRef = useRef(0);
-  const lastObjectAtRef = useRef(0);
   const lastSessionFlushAtRef = useRef(0);
   const pendingMetricsRef = useRef({
     count: 0,
@@ -454,6 +466,8 @@ export function CameraDetection() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState("");
   const [cameraSource, setCameraSource] = useState<"local" | "esp32">("local");
+  const [captureResolution, setCaptureResolution] = useState<"640x480" | "1280x720">("640x480");
+  const [sourceReady, setSourceReady] = useState(false);
   const [esp32Url, setEsp32Url] = useState("http://192.168.1.50:81/stream");
   const [streamEpoch, setStreamEpoch] = useState(0);
   const [error, setError] = useState("");
@@ -540,7 +554,7 @@ export function CameraDetection() {
       setEngineStatus(status);
       updateRuntime({ ...status, tensorCount: getTensorCount() });
       elapsed += 500;
-      if (status.handReady || elapsed >= 30_000) window.clearInterval(timer);
+      if ((!status.handLoading && !status.objectLoading) || elapsed >= 90_000) window.clearInterval(timer);
     }, 500);
     return () => window.clearInterval(timer);
   }, [engineReady, updateRuntime]);
@@ -555,6 +569,7 @@ export function CameraDetection() {
           id: profile.subjectId ?? profile.id,
           subjectName: profile.label ?? profile.subjectName,
           enrolledAt: profile.consentTimestamp ?? profile.enrolledAt,
+          activePhotos: profile.activePhotos,
         }));
         baseProfilesRef.current = seeded;
         const custom = useVisionSession.getState().profiles.map((profile) => ({
@@ -564,6 +579,7 @@ export function CameraDetection() {
           consentGranted: profile.consentGranted,
           enrolledAt: profile.consentTimestamp,
           photos: profile.photos,
+          custom: true,
         }));
         const allProfiles = [...seeded, ...custom].sort((a, b) => {
           const priority = (id: string) => id === "VT-OPT-MN01" ? 0 : id === "VT-OPT-AW02" ? 1 : 2;
@@ -574,11 +590,13 @@ export function CameraDetection() {
         setProfiles(allProfiles);
         if (allProfiles[0]) setSelectedProfile(allProfiles[0].id);
         if (!engineReady) await initializeVisionEngine(() => undefined);
+        await waitForFaceModel();
         const bank: IndexedDescriptor[] = [];
         setPhotoIndex([]);
         setDescriptorBank([]);
         for (const profile of allProfiles) {
-          for (const photo of profile.photos) {
+          for (const photo of getActiveReferencePhotos(profile)) {
+            if (cancelled) return;
             bank.push(await indexReferencePhoto(profile.id, profile.subjectName, photo));
             if (cancelled) return;
             const currentBank = bank.slice();
@@ -608,13 +626,23 @@ export function CameraDetection() {
       consentGranted: profile.consentGranted,
       enrolledAt: profile.consentTimestamp,
       photos: profile.photos,
+      custom: true,
     }));
-    setProfiles([...baseProfilesRef.current, ...custom]);
+    setProfiles([...baseProfilesRef.current, ...custom].sort((a, b) => {
+      const priority = (id: string) => id === "VT-OPT-MN01" ? 0 : id === "VT-OPT-AW02" ? 1 : 2;
+      return priority(a.id) - priority(b.id);
+    }));
   }, [storedProfiles]);
 
   useEffect(() => {
     void navigator.mediaDevices?.enumerateDevices().then((items) => {
-      const cameras = items.filter((item) => item.kind === "videoinput");
+      const cameraById = new Map<string, MediaDeviceInfo>();
+      items.forEach((item) => {
+        if (item.kind === "videoinput" && !cameraById.has(item.deviceId)) {
+          cameraById.set(item.deviceId, item);
+        }
+      });
+      const cameras = [...cameraById.values()];
       setDevices(cameras);
       if (cameras[0] && !deviceId && !touchMobile) setDeviceId(cameras[0].deviceId);
     });
@@ -662,8 +690,11 @@ export function CameraDetection() {
   }, [cameraSource, esp32Url, running, streamEpoch, updateCamera]);
 
   const stopCamera = useCallback(() => {
+    cameraRequestIdRef.current += 1;
+    isStartingRef.current = false;
     runningRef.current = false;
     setRunning(false);
+    setSourceReady(false);
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     overlayFacesRef.current = [];
     renderedHandsRef.current = [];
@@ -681,7 +712,10 @@ export function CameraDetection() {
     if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
     reconnectTimerRef.current = null;
     imageRef.current?.removeAttribute("src");
-    if (videoRef.current) videoRef.current.srcObject = null;
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.srcObject = null;
+    }
     setFaceCount(0);
     setLandmarkCount(0);
     setFps(0);
@@ -702,23 +736,57 @@ export function CameraDetection() {
     updateRuntime({ ...getVisionEngineStatus(), tensorCount: getTensorCount() });
   }, [updateCamera]);
 
+  useEffect(() => () => {
+    cameraRequestIdRef.current += 1;
+    isStartingRef.current = false;
+    runningRef.current = false;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.srcObject = null;
+    }
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
+  }, []);
+
   const startCamera = useCallback(async (requestedFacingMode: "user" | "environment" = facingMode) => {
+    const activeVideo = videoRef.current;
+    if (
+      cameraSource === "local"
+      && streamRef.current?.active
+      && activeVideo
+      && activeVideo.readyState >= 2
+      && !activeVideo.paused
+    ) {
+      runningRef.current = true;
+      setRunning(true);
+      setSourceReady(true);
+      setError("");
+      return;
+    }
+    if (isStartingRef.current) return;
     setError("");
     if (!engineReady) {
       setError(t("Local vision models are still loading.", "نماذج الرؤية المحلية ما زالت تُحمّل."));
       return;
     }
+    isStartingRef.current = true;
+    const requestId = ++cameraRequestIdRef.current;
+    setSourceReady(false);
     if (cameraSource === "esp32") {
       try {
         const url = new URL(esp32Url);
         if (!["http:", "https:"].includes(url.protocol)) throw new Error("Use an HTTP or HTTPS stream URL.");
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : "Enter a valid ESP32-CAM stream URL.");
+        isStartingRef.current = false;
         return;
       }
       const image = imageRef.current;
       if (!image) {
         setError("ESP32-CAM stream surface is unavailable.");
+        isStartingRef.current = false;
         return;
       }
       activeSourceRef.current = image;
@@ -737,32 +805,58 @@ export function CameraDetection() {
         latencyMs: 0,
         updatedAt: new Date().toISOString(),
       });
+      isStartingRef.current = false;
       return;
     }
     try {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.srcObject = null;
+      }
+      const requestedSize = !touchMobile && captureResolution === "1280x720"
+        ? { width: 1280, height: 720 }
+        : { width: 640, height: 480 };
       const videoConstraints: MediaTrackConstraints = {
         ...(!touchMobile && deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: requestedFacingMode } }),
-        width: { ideal: touchMobile ? 640 : 1280 },
-        height: { ideal: touchMobile ? 480 : 720 },
+        width: { ideal: requestedSize.width },
+        height: { ideal: requestedSize.height },
       };
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: videoConstraints,
       });
+      if (requestId !== cameraRequestIdRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      if (!videoRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new Error("Camera video surface is unavailable.");
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         activeSourceRef.current = videoRef.current;
+        videoRef.current.autoplay = true;
+        videoRef.current.playsInline = true;
+        videoRef.current.muted = true;
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
+        if (requestId !== cameraRequestIdRef.current || streamRef.current !== stream) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         runningRef.current = true;
         setRunning(true);
+        setSourceReady(videoRef.current.readyState >= 2 && !videoRef.current.paused);
         startVisionSession();
         lastSessionFlushAtRef.current = performance.now();
         Object.assign(pendingMetricsRef.current, { count: 0, latencyMs: 0, faces: 0, hands: 0, vehicles: 0, devices: 0, otherObjects: 0, eligibleMatches: 0 });
         updateCamera({
           active: true,
           source: "INTEGRATED CAMERA",
-          resolution: `${videoRef.current.videoWidth || 1280}x${videoRef.current.videoHeight || 720}`,
+          resolution: `${videoRef.current.videoWidth || requestedSize.width}x${videoRef.current.videoHeight || requestedSize.height}`,
           fps: 0,
           latencyMs: 0,
           updatedAt: new Date().toISOString(),
@@ -780,6 +874,17 @@ export function CameraDetection() {
       runningRef.current = true;
       setRunning(true);
     } catch (caught) {
+      if (requestId !== cameraRequestIdRef.current) return;
+      if (streamRef.current?.active && videoRef.current?.readyState !== undefined && videoRef.current.readyState >= 2 && !videoRef.current.paused) {
+        setError("");
+        setSourceReady(true);
+        runningRef.current = true;
+        setRunning(true);
+        return;
+      }
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
       const name = caught instanceof DOMException ? caught.name : "";
       if (name === "NotAllowedError") {
         setError(t("Camera permission denied. Allow camera access and retry.", "تم رفض إذن الكاميرا. اسمح بالوصول وحاول مرة أخرى."));
@@ -788,10 +893,12 @@ export function CameraDetection() {
       } else if (name === "NotReadableError") {
         setError(t("Camera is busy or unavailable. Close other camera apps.", "الكاميرا مشغولة أو غير متاحة. أغلق تطبيقات الكاميرا الأخرى."));
       } else {
-        setError(t("Unable to start camera.", "تعذر تشغيل الكاميرا."));
+        setError(caught instanceof Error ? caught.message : t("Unable to start camera.", "تعذر تشغيل الكاميرا."));
       }
+    } finally {
+      if (requestId === cameraRequestIdRef.current) isStartingRef.current = false;
     }
-  }, [cameraSource, deviceId, engineReady, esp32Url, facingMode, startVisionSession, t, touchMobile, updateCamera]);
+  }, [cameraSource, captureResolution, deviceId, engineReady, esp32Url, facingMode, startVisionSession, t, touchMobile, updateCamera]);
 
   const flipCamera = useCallback(() => {
     if (cameraSource !== "local") return;
@@ -806,22 +913,21 @@ export function CameraDetection() {
     const source = activeSourceRef.current;
     const canvas = canvasRef.current;
     const stage = stageRef.current;
-    if (!source || !canvas || !stage) return;
+    const anyModelReady = engineStatus.faceReady || engineStatus.handReady || engineStatus.objectReady;
+    if (!source || !canvas || !stage || !anyModelReady || !sourceReady || !isFrameReady(source)) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let inferenceFrames = 0;
     let drawnFrames = 0;
     let reportedDraw = false;
     let fpsTime = performance.now();
-    let drawCountTime = fpsTime;
     let active = true;
     const mobileLite = performanceMode === "LITE" || (performanceMode === "AUTO" && touchMobile);
-    const faceInterval = performanceMode === "LITE" ? 220 : mobileLite ? 140 : 80;
-    const descriptorInterval = performanceMode === "LITE" ? 1000 : mobileLite ? 700 : 450;
-    const handInterval = performanceMode === "LITE" ? 280 : mobileLite ? 160 : 70;
-    const objectInterval = performanceMode === "LITE" ? 480 : mobileLite ? 300 : 160;
-    const inferenceWidth = mobileLite ? 320 : 0;
+    const faceInterval = performanceMode === "LITE" ? 500 : 250;
+    const descriptorInterval = performanceMode === "LITE" ? 1500 : 700;
+    const handInterval = performanceMode === "LITE" ? 180 : 60;
+    const objectInterval = performanceMode === "LITE" ? 700 : 350;
+    const inferenceWidth = mobileLite ? 320 : 416;
 
     const syncCanvasGeometry = () => {
       const { width, height } = getFrameDimensions(source);
@@ -885,15 +991,7 @@ export function CameraDetection() {
       latencyRef.current = elapsed;
       setLatency(elapsed);
       setTensorCount(getTensorCount());
-      inferenceFrames += 1;
       const completedAt = performance.now();
-      if (completedAt - fpsTime >= 500) {
-        const nextFps = Math.round((inferenceFrames * 1000) / (completedAt - fpsTime));
-        fpsRef.current = nextFps;
-        setFps(nextFps);
-        inferenceFrames = 0;
-        fpsTime = completedAt;
-      }
       const pending = pendingMetricsRef.current;
       pending.count += 1;
       pending.latencyMs += elapsed;
@@ -906,14 +1004,203 @@ export function CameraDetection() {
       if (completedAt - lastSessionFlushAtRef.current >= 1000) persistPendingMetrics(completedAt, elapsed);
     };
 
+    const runFaceInference = (now: number) => {
+      if (!active || !runningRef.current || !engineStatus.faceReady || faceBusyRef.current || tensorflowBusyRef.current) return;
+      faceBusyRef.current = true;
+      tensorflowBusyRef.current = true;
+      const start = performance.now();
+      const includeDescriptors = !lastDescriptorAtRef.current
+        || now - lastDescriptorAtRef.current >= descriptorInterval
+        || matchCacheRef.current.length < overlayFacesRef.current.length;
+      if (includeDescriptors) lastDescriptorAtRef.current = now;
+      void detectLiveFaces(source, includeDescriptors, inferenceWidth).then((faces) => {
+        if (!active || !runningRef.current) return;
+        const elapsed = Math.round(performance.now() - start);
+        setFaceCount(faces.length);
+        setLandmarkCount(faces.reduce((total, face) => total + face.landmarks.positions.length, 0));
+        setInferenceError("");
+
+        let highest = 0;
+        const priorFaces = overlayFacesRef.current;
+        overlayFacesRef.current = faces.map((face, faceIndex) => {
+          let match = matchCacheRef.current[faceIndex] ?? null;
+          if ("descriptor" in face) {
+            match = matchDescriptor(face.descriptor);
+            matchCacheRef.current[faceIndex] = match;
+          }
+          const raw = match?.percentage ?? 0;
+          const previous = emaRef.current[faceIndex] ?? raw;
+          const similarity = previous * 0.75 + raw * 0.25;
+          emaRef.current[faceIndex] = similarity;
+          highest = Math.max(highest, similarity);
+          const sharpness = getSharpness(source, face.detection.box);
+          const previousFace = priorFaces[faceIndex];
+          const box = {
+            x: interpolate(previousFace?.box.x, face.detection.box.x),
+            y: interpolate(previousFace?.box.y, face.detection.box.y),
+            width: interpolate(previousFace?.box.width, face.detection.box.width),
+            height: interpolate(previousFace?.box.height, face.detection.box.height),
+          };
+          const points = face.landmarks.positions.map((point, pointIndex) => {
+            const previousPoint = previousFace?.points[pointIndex];
+            return {
+              x: interpolate(previousPoint?.x, point.x),
+              y: interpolate(previousPoint?.y, point.y),
+            };
+          });
+          return { box, points, detectionScore: face.detection.score, match, similarity, sharpness };
+        });
+        matchCacheRef.current = matchCacheRef.current.slice(0, faces.length);
+        emaRef.current = emaRef.current.slice(0, faces.length);
+        previousFaceBoxesRef.current = overlayFacesRef.current.map(({ box }) => box);
+        recordInference(elapsed, {
+          faces: faces.length,
+          eligibleMatches: overlayFacesRef.current.filter(({ match, similarity }) => !!match && similarity >= threshold).length,
+        });
+        overlayFacesRef.current.forEach(({ match, similarity, detectionScore }) => {
+          const profileName = match?.profileName ?? "Face detected";
+          logSighting("FACE", match ? `${profileName} · VISUAL SIMILARITY` : profileName, match ? similarity : detectionScore * 100, {
+            ...(match ? { profileId: match.profileId, distance: match.blendDistance } : {}),
+          });
+        });
+        setEntities(buildDetectedEntities(overlayFacesRef.current, renderedHandsRef.current, renderedObjectsRef.current));
+        setPeak(highest);
+
+        const currentMatch = activeMatchRef.current;
+        const candidates = overlayFacesRef.current
+          .filter(({ match }) => !!match)
+          .sort((a, b) => b.similarity - a.similarity);
+        const tracked = currentMatch
+          ? candidates.find(({ match }) => match?.profileId === currentMatch.profileId) ?? candidates[0]
+          : candidates[0];
+        if (!tracked?.match || (!currentMatch && (tracked.similarity < threshold || tracked.sharpness < 20))) {
+          setLiveSignal(false);
+          return;
+        }
+
+        const match = tracked.match;
+        const previous = currentMatch?.profileId === match.profileId ? currentMatch : null;
+        const smooth = (next: number, prior: number | undefined) => prior === undefined ? next : prior * 0.75 + next * 0.25;
+        const liveMatch: ActiveMatch = {
+          ...match,
+          distance: smooth(match.distance, previous?.distance),
+          bestDistance: smooth(match.bestDistance, previous?.bestDistance),
+          blendDistance: smooth(match.blendDistance, previous?.blendDistance),
+          cosine: smooth(match.cosine, previous?.cosine),
+          angleMatch: smooth(match.angleMatch, previous?.angleMatch),
+          percentage: tracked.similarity,
+        };
+        activeMatchRef.current = liveMatch;
+        setActiveMatch(liveMatch);
+
+        const cropCanvas = liveCaptureCanvasRef.current;
+        const cropNow = performance.now();
+        if (cropCanvas && cropNow - lastLiveCropAtRef.current >= 50) {
+          if (drawPaddedLiveCrop(cropCanvas, source, tracked.box, mirror)) {
+            lastLiveCropAtRef.current = cropNow;
+          }
+        }
+        setLiveSignal(!!cropCanvas && lastLiveCropAtRef.current > 0);
+
+        const previousPeak = peakRef.current;
+        if (!previousPeak || liveMatch.percentage > previousPeak.percentage) {
+          peakRef.current = liveMatch;
+        }
+      }).catch((caught) => {
+        if (!active || !runningRef.current) return;
+        const message = caught instanceof Error ? caught.message : "Live face inference failed";
+        console.error("Live face inference error:", caught);
+        setInferenceError(message);
+        setLiveSignal(false);
+      }).finally(() => {
+        faceBusyRef.current = false;
+        tensorflowBusyRef.current = false;
+      });
+    };
+
+    const runHandInference = (now: number) => {
+      if (!active || !runningRef.current || !engineStatus.handReady || handBusyRef.current) return;
+      handBusyRef.current = true;
+      const start = performance.now();
+      void detectLiveHands(source, now, mobileLite ? 320 : 416).then((nextHands) => {
+        if (!active || !runningRef.current) return;
+        recordInference(Math.round(performance.now() - start), { hands: nextHands.length });
+        renderedHandsRef.current = nextHands.map((hand, handIndex) => ({
+          ...hand,
+          landmarks: hand.landmarks.map((point, pointIndex) => {
+            const previousPoint = renderedHandsRef.current[handIndex]?.landmarks[pointIndex];
+            return {
+              x: interpolate(previousPoint?.x, point.x),
+              y: interpolate(previousPoint?.y, point.y),
+              z: interpolate(previousPoint?.z, point.z),
+            };
+          }),
+        }));
+        setHands(renderedHandsRef.current);
+        setHandCount(nextHands.length);
+        nextHands.forEach((hand) => logSighting("HAND", `${hand.handedness} hand · ${hand.gesture}`, hand.confidence * 100));
+        setEntities(buildDetectedEntities(overlayFacesRef.current, renderedHandsRef.current, renderedObjectsRef.current));
+      }).catch((caught) => {
+        if (!active || !runningRef.current) return;
+        const message = caught instanceof Error ? caught.message : "Live hand inference failed";
+        setInferenceError(message);
+      }).finally(() => {
+        handBusyRef.current = false;
+      });
+    };
+
+    const runObjectInference = () => {
+      if (!active || !runningRef.current || !engineStatus.objectReady || objectBusyRef.current || tensorflowBusyRef.current) return;
+      objectBusyRef.current = true;
+      tensorflowBusyRef.current = true;
+      const start = performance.now();
+      void detectLiveObjects(source, mobileLite ? 320 : 416).then((nextObjects) => {
+        if (!active || !runningRef.current) return;
+        const vehicles = nextObjects.filter((object) => VEHICLE_CLASSES.has(object.className));
+        const devices = nextObjects.filter((object) => DEVICE_CLASSES.has(object.className));
+        const otherObjects = nextObjects.filter((object) => !VEHICLE_CLASSES.has(object.className) && !DEVICE_CLASSES.has(object.className));
+        recordInference(Math.round(performance.now() - start), {
+          vehicles: vehicles.length,
+          devices: devices.length,
+          otherObjects: otherObjects.length,
+        });
+        renderedObjectsRef.current = nextObjects.map((object, objectIndex) => {
+          const previous = renderedObjectsRef.current[objectIndex];
+          return {
+            ...object,
+            bbox: {
+              x: interpolate(previous?.bbox.x, object.bbox.x),
+              y: interpolate(previous?.bbox.y, object.bbox.y),
+              width: interpolate(previous?.bbox.width, object.bbox.width),
+              height: interpolate(previous?.bbox.height, object.bbox.height),
+            },
+          };
+        });
+        setObjects(renderedObjectsRef.current);
+        setObjectCount(nextObjects.length);
+        nextObjects.forEach((object) => {
+          const category = VEHICLE_CLASSES.has(object.className) ? "VEHICLE"
+            : DEVICE_CLASSES.has(object.className) ? "DEVICE" : "OBJECT";
+          logSighting(category, object.className, object.score * 100);
+        });
+        setEntities(buildDetectedEntities(overlayFacesRef.current, renderedHandsRef.current, renderedObjectsRef.current));
+      }).catch((caught) => {
+        if (!active || !runningRef.current) return;
+        const message = caught instanceof Error ? caught.message : "Live object inference failed";
+        setInferenceError(message);
+      }).finally(() => {
+        objectBusyRef.current = false;
+        tensorflowBusyRef.current = false;
+      });
+    };
+
+    const faceTimer = window.setInterval(() => runFaceInference(performance.now()), faceInterval);
+    const handTimer = window.setInterval(() => runHandInference(performance.now()), handInterval);
+    const objectTimer = window.setInterval(runObjectInference, objectInterval);
+
     const tick = (now: number) => {
       if (!active || !runningRef.current) return;
       if (isFrameReady(source)) {
-        if (!lastFaceAtRef.current) {
-          lastFaceAtRef.current = now - faceInterval;
-          lastHandAtRef.current = now - Math.round(handInterval / 2);
-          lastObjectAtRef.current = now - Math.round(objectInterval / 2);
-        }
         syncCanvasGeometry();
         const { width, height } = getFrameDimensions(source);
         if (canvas.width !== width || canvas.height !== height) {
@@ -1037,196 +1324,15 @@ export function CameraDetection() {
           setCanvasDrawn(true);
           reportedDraw = true;
         }
-
-        if (now - lastFaceAtRef.current >= faceInterval && !faceBusyRef.current) {
-          lastFaceAtRef.current = now;
-          faceBusyRef.current = true;
-          const start = performance.now();
-          const includeDescriptors = !lastDescriptorAtRef.current || now - lastDescriptorAtRef.current >= descriptorInterval || matchCacheRef.current.length < overlayFacesRef.current.length;
-          if (includeDescriptors) lastDescriptorAtRef.current = now;
-          void detectLiveFaces(source, includeDescriptors, inferenceWidth).then((faces) => {
-            if (!active) return;
-            const elapsed = Math.round(performance.now() - start);
-            setFaceCount(faces.length);
-            setLandmarkCount(faces.reduce((total, face) => total + face.landmarks.positions.length, 0));
-            setInferenceError("");
-
-            let highest = 0;
-            const priorFaces = overlayFacesRef.current;
-            overlayFacesRef.current = faces.map((face, faceIndex) => {
-              let match = matchCacheRef.current[faceIndex] ?? null;
-              if ("descriptor" in face) {
-                match = matchDescriptor(face.descriptor);
-                matchCacheRef.current[faceIndex] = match;
-              }
-              const raw = match?.percentage ?? 0;
-              const previous = emaRef.current[faceIndex] ?? raw;
-              const similarity = previous * 0.75 + raw * 0.25;
-              emaRef.current[faceIndex] = similarity;
-              highest = Math.max(highest, similarity);
-              const sharpness = getSharpness(source, face.detection.box);
-              const previousFace = priorFaces[faceIndex];
-              const box = {
-                x: interpolate(previousFace?.box.x, face.detection.box.x),
-                y: interpolate(previousFace?.box.y, face.detection.box.y),
-                width: interpolate(previousFace?.box.width, face.detection.box.width),
-                height: interpolate(previousFace?.box.height, face.detection.box.height),
-              };
-              const points = face.landmarks.positions.map((point, pointIndex) => {
-                const previousPoint = previousFace?.points[pointIndex];
-                return {
-                  x: interpolate(previousPoint?.x, point.x),
-                  y: interpolate(previousPoint?.y, point.y),
-                };
-              });
-              return { box, points, detectionScore: face.detection.score, match, similarity, sharpness };
-            });
-            matchCacheRef.current = matchCacheRef.current.slice(0, faces.length);
-            emaRef.current = emaRef.current.slice(0, faces.length);
-            previousFaceBoxesRef.current = overlayFacesRef.current.map(({ box }) => box);
-            recordInference(elapsed, {
-              faces: faces.length,
-              eligibleMatches: overlayFacesRef.current.filter(({ match, similarity }) => !!match && similarity >= threshold).length,
-            });
-            overlayFacesRef.current.forEach(({ match, similarity, detectionScore }) => {
-              const profileName = match?.profileName ?? "Face detected";
-              logSighting("FACE", match ? `${profileName} · VISUAL SIMILARITY` : profileName, match ? similarity : detectionScore * 100, {
-                ...(match ? { profileId: match.profileId, distance: match.blendDistance } : {}),
-              });
-            });
-            setEntities(buildDetectedEntities(overlayFacesRef.current, renderedHandsRef.current, renderedObjectsRef.current));
-            setPeak(highest);
-
-            const currentMatch = activeMatchRef.current;
-            const candidates = overlayFacesRef.current
-              .filter(({ match }) => !!match)
-              .sort((a, b) => b.similarity - a.similarity);
-            const tracked = currentMatch
-              ? candidates.find(({ match }) => match?.profileId === currentMatch.profileId) ?? candidates[0]
-              : candidates[0];
-            if (!tracked?.match || (!currentMatch && (tracked.similarity < threshold || tracked.sharpness < 20))) {
-              setLiveSignal(false);
-              return;
-            }
-
-            const match = tracked.match;
-            const previous = currentMatch?.profileId === match.profileId ? currentMatch : null;
-            const smooth = (next: number, prior: number | undefined) => prior === undefined ? next : prior * 0.75 + next * 0.25;
-            const liveMatch: ActiveMatch = {
-              ...match,
-              distance: smooth(match.distance, previous?.distance),
-              bestDistance: smooth(match.bestDistance, previous?.bestDistance),
-              blendDistance: smooth(match.blendDistance, previous?.blendDistance),
-              cosine: smooth(match.cosine, previous?.cosine),
-              angleMatch: smooth(match.angleMatch, previous?.angleMatch),
-              percentage: tracked.similarity,
-            };
-            activeMatchRef.current = liveMatch;
-            setActiveMatch(liveMatch);
-
-            const cropCanvas = liveCaptureCanvasRef.current;
-            const cropNow = performance.now();
-            if (cropCanvas && cropNow - lastLiveCropAtRef.current >= 50) {
-              if (drawPaddedLiveCrop(cropCanvas, source, tracked.box, mirror)) {
-                lastLiveCropAtRef.current = cropNow;
-              }
-            }
-            setLiveSignal(!!cropCanvas && lastLiveCropAtRef.current > 0);
-
-            const previousPeak = peakRef.current;
-            if (!previousPeak || liveMatch.percentage > previousPeak.percentage) {
-              peakRef.current = liveMatch;
-            }
-          }).catch((caught) => {
-            if (!active) return;
-            const message = caught instanceof Error ? caught.message : "Live face inference failed";
-            console.error("Live face inference error:", caught);
-            setInferenceError(message);
-            setLiveSignal(false);
-          }).finally(() => {
-            faceBusyRef.current = false;
-          });
-        }
-
-        if (now - lastHandAtRef.current >= handInterval && !handBusyRef.current) {
-          lastHandAtRef.current = now;
-          handBusyRef.current = true;
-          const start = performance.now();
-          void detectLiveHands(source, now, mobileLite ? 320 : 480).then((nextHands) => {
-            if (!active) return;
-            recordInference(Math.round(performance.now() - start), { hands: nextHands.length });
-            renderedHandsRef.current = nextHands.map((hand, handIndex) => ({
-              ...hand,
-              landmarks: hand.landmarks.map((point, pointIndex) => {
-                const previousPoint = renderedHandsRef.current[handIndex]?.landmarks[pointIndex];
-                return {
-                  x: interpolate(previousPoint?.x, point.x),
-                  y: interpolate(previousPoint?.y, point.y),
-                  z: interpolate(previousPoint?.z, point.z),
-                };
-              }),
-            }));
-            setHands(renderedHandsRef.current);
-            setHandCount(nextHands.length);
-            nextHands.forEach((hand) => logSighting("HAND", `${hand.handedness} hand · ${hand.gesture}`, hand.confidence * 100));
-            setEntities(buildDetectedEntities(overlayFacesRef.current, renderedHandsRef.current, renderedObjectsRef.current));
-          }).catch((caught) => {
-            if (!active) return;
-            const message = caught instanceof Error ? caught.message : "Live hand inference failed";
-            setInferenceError(message);
-          }).finally(() => {
-            handBusyRef.current = false;
-          });
-        }
-
-        if (now - lastObjectAtRef.current >= objectInterval && !objectBusyRef.current) {
-          lastObjectAtRef.current = now;
-          objectBusyRef.current = true;
-          const start = performance.now();
-          void detectLiveObjects(source, mobileLite ? 320 : 416).then((nextObjects) => {
-            if (!active) return;
-            const vehicles = nextObjects.filter((object) => VEHICLE_CLASSES.has(object.className));
-            const devices = nextObjects.filter((object) => DEVICE_CLASSES.has(object.className));
-            const otherObjects = nextObjects.filter((object) => !VEHICLE_CLASSES.has(object.className) && !DEVICE_CLASSES.has(object.className));
-            recordInference(Math.round(performance.now() - start), {
-              vehicles: vehicles.length,
-              devices: devices.length,
-              otherObjects: otherObjects.length,
-            });
-            renderedObjectsRef.current = nextObjects.map((object, objectIndex) => {
-              const previous = renderedObjectsRef.current[objectIndex];
-              return {
-                ...object,
-                bbox: {
-                  x: interpolate(previous?.bbox.x, object.bbox.x),
-                  y: interpolate(previous?.bbox.y, object.bbox.y),
-                  width: interpolate(previous?.bbox.width, object.bbox.width),
-                  height: interpolate(previous?.bbox.height, object.bbox.height),
-                },
-              };
-            });
-            setObjects(renderedObjectsRef.current);
-            setObjectCount(nextObjects.length);
-            nextObjects.forEach((object) => {
-              const category = VEHICLE_CLASSES.has(object.className) ? "VEHICLE"
-                : DEVICE_CLASSES.has(object.className) ? "DEVICE" : "OBJECT";
-              logSighting(category, object.className, object.score * 100);
-            });
-            setEntities(buildDetectedEntities(overlayFacesRef.current, renderedHandsRef.current, renderedObjectsRef.current));
-          }).catch((caught) => {
-            if (!active) return;
-            const message = caught instanceof Error ? caught.message : "Live object inference failed";
-            setInferenceError(message);
-          }).finally(() => {
-            objectBusyRef.current = false;
-          });
-        }
       }
 
-      if (now - drawCountTime >= 500) {
+      if (now - fpsTime >= 500) {
+        const nextFps = Math.round((drawnFrames * 1000) / (now - fpsTime));
+        fpsRef.current = nextFps;
+        setFps(nextFps);
         setCanvasDrawCount((count) => count + drawnFrames);
         drawnFrames = 0;
-        drawCountTime = now;
+        fpsTime = now;
       }
       rafRef.current = requestAnimationFrame(tick);
     };
@@ -1235,9 +1341,12 @@ export function CameraDetection() {
       active = false;
       observer.disconnect();
       cancelAnimationFrame(rafRef.current);
+      window.clearInterval(faceTimer);
+      window.clearInterval(handTimer);
+      window.clearInterval(objectTimer);
       persistPendingMetrics(performance.now(), latencyRef.current);
     };
-  }, [running, cameraSource, lang, mirror, performanceMode, showHud, showLandmarks, showHands, showObjects, threshold, logSighting, recordSessionInference, touchMobile, updateCamera, updateRuntime]);
+  }, [running, sourceReady, engineStatus.faceReady, engineStatus.handReady, engineStatus.objectReady, cameraSource, lang, mirror, performanceMode, showHud, showLandmarks, showHands, showObjects, threshold, logSighting, recordSessionInference, touchMobile, updateCamera, updateRuntime]);
 
   const addFiles = useCallback(async (files: FileList | File[]) => {
     if (!consent) {
@@ -1261,6 +1370,7 @@ export function CameraDetection() {
       consentGranted: true,
       enrolledAt: new Date().toISOString(),
       photos: urls,
+      custom: true,
     };
     setProfiles((current) => [...current, profile]);
     upsertStoredProfile({
@@ -1273,7 +1383,7 @@ export function CameraDetection() {
     });
     setSelectedProfile(id);
     const bank = getDescriptorBank();
-    for (const photo of urls) {
+    for (const photo of urls.slice(0, MAX_ACTIVE_REFERENCE_PHOTOS)) {
       try {
         const indexed = await indexReferencePhoto(id, profile.subjectName, photo);
         bank.push(indexed);
@@ -1370,7 +1480,7 @@ export function CameraDetection() {
     `${profile.subjectName} ${profile.id}`.toLowerCase().includes(filter.toLowerCase()),
   );
   const indexedCount = photoIndex.filter((item) => item.status === "indexed").length;
-  const referencePhotoCount = profiles.reduce((total, profile) => total + profile.photos.length, 0);
+  const referencePhotoCount = profiles.reduce((total, profile) => total + getActiveReferencePhotos(profile).length, 0);
   const performanceLabel = lang === "ar"
     ? `وضع الأداء: ${performanceMode}${performanceMode === "AUTO" ? ` (${touchMobile ? "هاتف" : "حاسوب"})` : ""}`
     : `PERFORMANCE MODE: ${performanceMode}${performanceMode === "AUTO" ? ` (${touchMobile ? "MOBILE" : "DESKTOP"})` : ""}`;
@@ -1382,7 +1492,7 @@ export function CameraDetection() {
       const size = getFrameDimensions(source);
       return size.width && size.height ? `${size.width}x${size.height}` : "CONNECTING";
     })()
-    : "1280x720";
+    : captureResolution;
 
   return (
     <div className="fixed inset-x-0 top-16 bottom-0 z-30 grid grid-cols-1 items-start overflow-x-hidden overflow-y-auto bg-[#121212] text-foreground lg:grid-cols-[260px_minmax(0,1fr)_300px] lg:items-stretch lg:overflow-hidden">
@@ -1437,7 +1547,7 @@ export function CameraDetection() {
               <button key={profile.id} onClick={() => setSelectedProfile(profile.id)} className={`mb-2 w-full border border-[#2A2A2A] bg-[#1B1B1B] p-2 text-start ${selected || matched ? "border-s-2 border-s-[#F5B727]" : ""}`}>
                 <div className="grid grid-cols-[52px_1fr] gap-2">
                   <div className="grid h-12 grid-cols-2 gap-0.5 overflow-hidden border border-[#2A2A2A] bg-[#0D0D0D]">
-                    {profile.photos.slice(0, 4).map((photo) => (
+                    {getActiveReferencePhotos(profile).slice(0, 4).map((photo) => (
                       <img key={photo} src={photo} alt="" className="h-full w-full object-cover" />
                     ))}
                     {profile.photos.length === 0 && <UserPlus className="m-auto h-5 w-5 text-muted-foreground" />}
@@ -1516,7 +1626,18 @@ export function CameraDetection() {
           ) : (
             <input aria-label="ESP32-CAM stream URL" value={esp32Url} onChange={(event) => setEsp32Url(event.target.value)} placeholder="http://192.168.1.50:81/stream" className="h-9 min-w-0 flex-1 border border-[#2A2A2A] bg-[#1B1B1B] px-2 font-mono text-[10px] outline-none" />
           )}
-          <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 text-muted-foreground sm:inline-flex`}>{resolution} HD</span>
+          {cameraSource === "local" && !running && !touchMobile && (
+            <select
+              value={captureResolution}
+              onChange={(event) => setCaptureResolution(event.target.value as "640x480" | "1280x720")}
+              aria-label="Capture resolution"
+              className="h-9 border border-[#2A2A2A] bg-[#1B1B1B] px-2 font-mono text-[10px] uppercase outline-none"
+            >
+              <option value="640x480">640×480</option>
+              <option value="1280x720">1280×720</option>
+            </select>
+          )}
+          <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 text-muted-foreground sm:inline-flex`}>{resolution}</span>
           <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 ${engineStatus.faceReady ? "text-[#10B981]" : "text-[#EF4444]"} lg:inline-flex`}>FACE: {engineStatus.faceReady ? "READY" : "LOADING"}</span>
           <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 ${engineStatus.handReady ? "text-[#10B981]" : "text-[#EF4444]"} lg:inline-flex`}>HANDS: {engineStatus.handReady ? "READY" : "UNAVAILABLE"}</span>
           <span className={`${mono} hidden border border-[#2A2A2A] px-2 py-1 ${engineStatus.objectReady ? "text-[#10B981]" : "text-[#EF4444]"} lg:inline-flex`}>OBJECTS: {engineStatus.objectReady ? "READY" : "UNAVAILABLE"}</span>
@@ -1545,7 +1666,14 @@ export function CameraDetection() {
                 autoPlay
                 playsInline
                 muted
+                onLoadedData={() => {
+                  if (videoRef.current?.readyState >= 2) setSourceReady(true);
+                }}
                 onPlaying={() => {
+                  if (videoRef.current?.readyState >= 2 && !videoRef.current.paused) {
+                    setSourceReady(true);
+                    setError("");
+                  }
                   if (!runningRef.current) {
                     runningRef.current = true;
                     setRunning(true);
@@ -1558,9 +1686,13 @@ export function CameraDetection() {
                 crossOrigin="anonymous"
                 alt="ESP32-CAM live stream"
                 onLoad={() => {
-                  if (cameraSource === "esp32") setError("");
+                  if (cameraSource === "esp32") {
+                    setSourceReady(true);
+                    setError("");
+                  }
                 }}
                 onError={() => {
+                  setSourceReady(false);
                   if (!runningRef.current || cameraSource !== "esp32") return;
                   const attempt = ++reconnectAttemptsRef.current;
                   if (attempt <= 3) {

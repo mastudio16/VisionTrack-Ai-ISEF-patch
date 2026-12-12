@@ -9,6 +9,10 @@
                                         "/enrolled/mohamed-nasser-01.jpg",
                                         "/enrolled/mohamed-nasser-02.jpg"
                                     ],
+                         "activePhotos":  [
+                                              "/enrolled/mohamed-nasser-02.jpg",
+                                              "/enrolled/mohamed-nasser-01.jpg"
+                                          ],
                          "id":  "VT-OPT-MN01",
                          "subjectName":  "Mohamed Nasser",
                          "roleOrNotes":  "Personal Opt-In Reference Set — Mohamed Nasser",
@@ -35,6 +39,11 @@
                                         "/enrolled/ahmed-waleed-12.jpg",
                                         "/enrolled/ahmed-waleed-13.jpg"
                                     ],
+                         "activePhotos":  [
+                                              "/enrolled/ahmed-waleed-13.jpg",
+                                              "/enrolled/ahmed-waleed-06.jpg",
+                                              "/enrolled/ahmed-waleed-02.jpg"
+                                          ],
                          "id":  "VT-OPT-AW02",
                          "subjectName":  "Ahmed Waleed",
                          "roleOrNotes":  "Verified Team Member · Opt-In",

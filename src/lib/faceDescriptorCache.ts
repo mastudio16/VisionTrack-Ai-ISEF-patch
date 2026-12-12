@@ -1,6 +1,7 @@
 type ManifestProfile = {
   id: string;
   photos: string[];
+  activePhotos?: string[];
   custom?: boolean;
   consentGranted?: boolean;
 };
@@ -41,7 +42,8 @@ export function getActiveReferencePhotos(profile: ManifestProfile): string[] {
   if (profile.consentGranted === false) return [];
   const isPinnedProfile = profile.id === "VT-OPT-MN01" || profile.id === "VT-OPT-AW02";
   if (!isPinnedProfile && !profile.custom) return [];
-  return profile.photos.slice(0, MAX_ACTIVE_REFERENCE_PHOTOS);
+  const selectedPhotos = profile.activePhotos?.filter((photo) => profile.photos.includes(photo)) ?? profile.photos;
+  return selectedPhotos.slice(0, MAX_ACTIVE_REFERENCE_PHOTOS);
 }
 
 function openCacheDb(): Promise<IDBDatabase> {

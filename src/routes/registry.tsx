@@ -2,7 +2,11 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Upload, MapPin, Watch, Siren, Check, Search, Trash2 } from "lucide-react";
 import { Btn, Panel, SectionHead, inputClass, btnClass } from "@/components/vt/ui";
-import { getCachedDescriptorPaths, updateDescriptorManifestHash } from "@/lib/faceDescriptorCache";
+import {
+  getActiveReferencePhotos,
+  getCachedDescriptorPaths,
+  updateDescriptorManifestHash,
+} from "@/lib/faceDescriptorCache";
 import { useLang } from "@/lib/i18n";
 import { createLocalPhotoDataUrl, useVisionSession, type OptInProfile } from "@/lib/visionSession";
 
@@ -80,6 +84,7 @@ type ManifestReference = {
   optInVerified: boolean;
   consentTimestamp: string;
   photos: string[];
+  activePhotos?: string[];
   custom?: false;
 };
 
@@ -112,6 +117,7 @@ function CameraReferenceRegistry() {
         optInVerified?: boolean;
         consentTimestamp?: string;
         enrolledAt?: string;
+        activePhotos?: unknown;
         photos?: unknown;
       }> }) => {
         if (!active) return;
@@ -122,6 +128,7 @@ function CameraReferenceRegistry() {
           optInVerified: profile.optInVerified === true || profile.consentGranted === true,
           consentTimestamp: String(profile.consentTimestamp ?? profile.enrolledAt ?? ""),
           photos: Array.isArray(profile.photos) ? profile.photos.map(String) : [],
+          activePhotos: Array.isArray(profile.activePhotos) ? profile.activePhotos.map(String) : undefined,
           custom: false as const,
         }));
         setSeededProfiles(parsed);
@@ -135,10 +142,15 @@ function CameraReferenceRegistry() {
   useEffect(() => {
     const allProfiles = [
       ...seededProfiles,
-      ...customProfiles.map((profile) => ({ id: profile.id, photos: profile.photos })),
+      ...customProfiles.map((profile) => ({
+        id: profile.id,
+        photos: profile.photos,
+        consentGranted: profile.consentGranted,
+        custom: true,
+      })),
     ];
     updateDescriptorManifestHash(allProfiles);
-    void getCachedDescriptorPaths(allProfiles.flatMap((profile) => profile.photos))
+    void getCachedDescriptorPaths(allProfiles.flatMap((profile) => getActiveReferencePhotos(profile)))
       .then(setCachedPhotoPaths);
   }, [customProfiles, seededProfiles]);
 
@@ -196,10 +208,12 @@ function CameraReferenceRegistry() {
                   <div className="truncate text-sm font-semibold">{profile.label}</div>
                   <div dir="ltr" className="font-mono text-[10px] text-muted-foreground">{profile.id} · {profile.photos.length} PHOTO{profile.photos.length === 1 ? "" : "S"}</div>
                   <div className="font-mono text-[9px] text-success">{profile.consentGranted && (!("optInVerified" in profile) || profile.optInVerified) ? t("OPT-IN CONSENT VERIFIED", "تم التحقق من الموافقة الاختيارية") : t("CONSENT NOT VERIFIED", "لم يتم التحقق من الموافقة")}</div>
-                  <div className={`font-mono text-[9px] ${profile.photos.length > 0 && profile.photos.every((path) => cachedPhotoPaths.has(path)) ? "text-success" : "text-muted-foreground"}`}>
-                      {profile.photos.length > 0 && profile.photos.every((path) => cachedPhotoPaths.has(path))
-                        ? t("128-D READY", "جاهز · 128 بُعد")
-                        : `${t("128-D INDEX", "فهرسة 128 بُعد")} ${profile.photos.filter((path) => cachedPhotoPaths.has(path)).length}/${profile.photos.length}`}
+                  <div className={`font-mono text-[9px] ${getActiveReferencePhotos(profile).length > 0 && getActiveReferencePhotos(profile).every((path) => cachedPhotoPaths.has(path)) ? "text-success" : "text-muted-foreground"}`}>
+                      {getActiveReferencePhotos(profile).length === 0
+                        ? t("NOT IN LIVE MATCH BANK", "غير مضاف إلى قاعدة المطابقة المباشرة")
+                        : getActiveReferencePhotos(profile).every((path) => cachedPhotoPaths.has(path))
+                          ? t("128-D READY", "جاهز · 128 بُعد")
+                          : `${t("128-D INDEX", "فهرسة 128 بُعد")} ${getActiveReferencePhotos(profile).filter((path) => cachedPhotoPaths.has(path)).length}/${getActiveReferencePhotos(profile).length}`}
                   </div>
                 </div>
                 {("custom" in profile) && profile.custom && (
