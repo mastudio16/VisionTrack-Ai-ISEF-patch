@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Upload, MapPin, Watch, Siren, Check, Search, Trash2 } from "lucide-react";
 import { Btn, Panel, SectionHead, inputClass, btnClass } from "@/components/vt/ui";
+import { getCachedDescriptorPaths, updateDescriptorManifestHash } from "@/lib/faceDescriptorCache";
 import { useLang } from "@/lib/i18n";
 import { createLocalPhotoDataUrl, useVisionSession, type OptInProfile } from "@/lib/visionSession";
 
@@ -76,6 +77,7 @@ type ManifestReference = {
   id: string;
   label: string;
   consentGranted: boolean;
+  optInVerified: boolean;
   consentTimestamp: string;
   photos: string[];
   custom?: false;
@@ -87,6 +89,7 @@ function CameraReferenceRegistry() {
   const upsertProfile = useVisionSession((state) => state.upsertProfile);
   const removeProfile = useVisionSession((state) => state.removeProfile);
   const [seededProfiles, setSeededProfiles] = useState<ManifestReference[]>([]);
+  const [cachedPhotoPaths, setCachedPhotoPaths] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState("");
   const [label, setLabel] = useState("");
   const [photo, setPhoto] = useState<File | null>(null);
@@ -106,6 +109,7 @@ function CameraReferenceRegistry() {
         label?: string;
         subjectName?: string;
         consentGranted?: boolean;
+        optInVerified?: boolean;
         consentTimestamp?: string;
         enrolledAt?: string;
         photos?: unknown;
@@ -115,6 +119,7 @@ function CameraReferenceRegistry() {
           id: String(profile.subjectId ?? profile.id ?? "UNKNOWN"),
           label: String(profile.label ?? profile.subjectName ?? "Opt-In Profile"),
           consentGranted: profile.consentGranted === true,
+          optInVerified: profile.optInVerified === true || profile.consentGranted === true,
           consentTimestamp: String(profile.consentTimestamp ?? profile.enrolledAt ?? ""),
           photos: Array.isArray(profile.photos) ? profile.photos.map(String) : [],
           custom: false as const,
@@ -127,10 +132,23 @@ function CameraReferenceRegistry() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    const allProfiles = [
+      ...seededProfiles,
+      ...customProfiles.map((profile) => ({ id: profile.id, photos: profile.photos })),
+    ];
+    updateDescriptorManifestHash(allProfiles);
+    void getCachedDescriptorPaths(allProfiles.flatMap((profile) => profile.photos))
+      .then(setCachedPhotoPaths);
+  }, [customProfiles, seededProfiles]);
+
   const profiles = useMemo(() => [
     ...seededProfiles,
     ...customProfiles.map((profile): OptInProfile => profile),
-  ].sort((a, b) => Number(b.id === "VT-OPT-MN01") - Number(a.id === "VT-OPT-MN01")), [customProfiles, seededProfiles]);
+  ].sort((a, b) => {
+    const priority = (id: string) => id === "VT-OPT-MN01" ? 0 : id === "VT-OPT-AW02" ? 1 : 2;
+    return priority(a.id) - priority(b.id);
+  }), [customProfiles, seededProfiles]);
   const visible = profiles.filter((profile) => `${profile.id} ${profile.label}`.toLowerCase().includes(filter.toLowerCase()));
 
   const addPhotoProfile = async (event: FormEvent<HTMLFormElement>) => {
@@ -177,7 +195,12 @@ function CameraReferenceRegistry() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">{profile.label}</div>
                   <div dir="ltr" className="font-mono text-[10px] text-muted-foreground">{profile.id} · {profile.photos.length} PHOTO{profile.photos.length === 1 ? "" : "S"}</div>
-                  <div className="font-mono text-[9px] text-success">{profile.consentGranted ? "OPT-IN CONSENT VERIFIED" : "CONSENT NOT VERIFIED"}</div>
+                  <div className="font-mono text-[9px] text-success">{profile.consentGranted && (!("optInVerified" in profile) || profile.optInVerified) ? t("OPT-IN CONSENT VERIFIED", "تم التحقق من الموافقة الاختيارية") : t("CONSENT NOT VERIFIED", "لم يتم التحقق من الموافقة")}</div>
+                  <div className={`font-mono text-[9px] ${profile.photos.length > 0 && profile.photos.every((path) => cachedPhotoPaths.has(path)) ? "text-success" : "text-muted-foreground"}`}>
+                      {profile.photos.length > 0 && profile.photos.every((path) => cachedPhotoPaths.has(path))
+                        ? t("128-D READY", "جاهز · 128 بُعد")
+                        : `${t("128-D INDEX", "فهرسة 128 بُعد")} ${profile.photos.filter((path) => cachedPhotoPaths.has(path)).length}/${profile.photos.length}`}
+                  </div>
                 </div>
                 {("custom" in profile) && profile.custom && (
                   <button aria-label={t("Delete custom profile", "حذف الملف المخصص")} onClick={() => removeProfile(profile.id)} className="p-2 text-muted-foreground hover:text-destructive"><Trash2 className="h-4 w-4" /></button>

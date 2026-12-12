@@ -15,6 +15,32 @@
                          "enrolledAt":  "2026-12-12T10:20:22.379Z"
                      },
                      {
+                         "subjectId":  "VT-OPT-AW02",
+                         "label":  "Ahmed Waleed",
+                         "consentGranted":  true,
+                         "optInVerified":  true,
+                         "consentTimestamp":  "2026-12-12T12:38:59.539Z",
+                         "photos":  [
+                                        "/enrolled/ahmed-waleed-01.jpg",
+                                        "/enrolled/ahmed-waleed-02.jpg",
+                                        "/enrolled/ahmed-waleed-03.jpg",
+                                        "/enrolled/ahmed-waleed-04.jpg",
+                                        "/enrolled/ahmed-waleed-05.jpg",
+                                        "/enrolled/ahmed-waleed-06.jpg",
+                                        "/enrolled/ahmed-waleed-07.jpg",
+                                        "/enrolled/ahmed-waleed-08.jpg",
+                                        "/enrolled/ahmed-waleed-09.jpg",
+                                        "/enrolled/ahmed-waleed-10.jpg",
+                                        "/enrolled/ahmed-waleed-11.jpg",
+                                        "/enrolled/ahmed-waleed-12.jpg",
+                                        "/enrolled/ahmed-waleed-13.jpg"
+                                    ],
+                         "id":  "VT-OPT-AW02",
+                         "subjectName":  "Ahmed Waleed",
+                         "roleOrNotes":  "Verified Team Member · Opt-In",
+                         "enrolledAt":  "2026-12-12T12:38:59.539Z"
+                     },
+                     {
                          "id":  "VT-OPT-014",
                          "subjectName":  "Opt-In Subject 14",
                          "roleOrNotes":  "Opt-In Primary Subject — bridge dusk Reference",

@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useLang } from "@/lib/i18n";
+import { updateDescriptorManifestHash } from "@/lib/faceDescriptorCache";
 import {
   detectLiveFaces,
   detectLiveHands,
@@ -135,6 +136,10 @@ const CAMERA_AR: Record<string, string> = {
   "MIRROR WEBCAM FEED": "عكس صورة الكاميرا",
   "START CAMERA DETECTION": "بدء كشف الكاميرا",
   "STOP CAMERA": "إيقاف الكاميرا",
+  "INDEXING REFERENCE PHOTOS": "جارٍ فهرسة الصور المرجعية",
+  "INDEXED · 128-D READY": "مفهرس · جاهز 128-D",
+  "NO FACE DETECTED": "لم يُكتشف وجه",
+  "AWAITING PHOTO": "بانتظار صورة",
   "INTEGRATED CAMERA": "الكاميرا المدمجة",
   "ESP32-CAM IP STREAM": "بث ESP32-CAM عبر IP",
   "MATCH COMPARISON & OPERATOR REVIEW": "مقارنة التشابه ومراجعة المشغّل",
@@ -160,6 +165,15 @@ const CAMERA_AR: Record<string, string> = {
 
 function cameraLabel(label: string, language: string) {
   return language === "ar" ? CAMERA_AR[label] ?? label : label;
+}
+
+function getProfileIndexLabel(profile: Profile, entries: IndexedDescriptor[], engineReady: boolean, lang: string) {
+  if (!profile.photos.length) return cameraLabel("AWAITING PHOTO", lang);
+  if (!engineReady || entries.length < profile.photos.length) return cameraLabel("INDEXING REFERENCE PHOTOS", lang);
+  return cameraLabel(
+    entries.every((entry) => entry.status === "indexed") ? "INDEXED · 128-D READY" : "NO FACE DETECTED",
+    lang,
+  );
 }
 
 function getFrameDimensions(source: VisionInput) {
@@ -519,6 +533,19 @@ export function CameraDetection() {
   }, [updateRuntime]);
 
   useEffect(() => {
+    if (!engineReady) return;
+    let elapsed = 0;
+    const timer = window.setInterval(() => {
+      const status = getVisionEngineStatus();
+      setEngineStatus(status);
+      updateRuntime({ ...status, tensorCount: getTensorCount() });
+      elapsed += 500;
+      if (status.handReady || elapsed >= 30_000) window.clearInterval(timer);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [engineReady, updateRuntime]);
+
+  useEffect(() => {
     let cancelled = false;
     void fetch("/enrolled/manifest.json")
       .then((response) => (response.ok ? response.json() : { profiles: [] }))
@@ -538,24 +565,34 @@ export function CameraDetection() {
           enrolledAt: profile.consentTimestamp,
           photos: profile.photos,
         }));
-        const allProfiles = [...seeded, ...custom];
+        const allProfiles = [...seeded, ...custom].sort((a, b) => {
+          const priority = (id: string) => id === "VT-OPT-MN01" ? 0 : id === "VT-OPT-AW02" ? 1 : 2;
+          return priority(a.id) - priority(b.id);
+        });
+        updateDescriptorManifestHash(allProfiles);
         if (cancelled) return;
         setProfiles(allProfiles);
         if (allProfiles[0]) setSelectedProfile(allProfiles[0].id);
         if (!engineReady) await initializeVisionEngine(() => undefined);
         const bank: IndexedDescriptor[] = [];
+        setPhotoIndex([]);
+        setDescriptorBank([]);
         for (const profile of allProfiles) {
           for (const photo of profile.photos) {
             bank.push(await indexReferencePhoto(profile.id, profile.subjectName, photo));
+            if (cancelled) return;
+            const currentBank = bank.slice();
+            setPhotoIndex(currentBank);
+            setDescriptorBank(currentBank);
           }
         }
-        if (!cancelled) {
-          setPhotoIndex(bank);
-          setDescriptorBank(bank);
-        }
       })
-      .catch(() => {
-        if (!cancelled) setProfiles([]);
+      .catch((caught: unknown) => {
+        if (!cancelled) {
+          setError(caught instanceof Error
+            ? `Local reference dataset error: ${caught.message}`
+            : "Could not load and index the local reference dataset.");
+        }
       });
     return () => {
       cancelled = true;
@@ -1413,7 +1450,7 @@ export function CameraDetection() {
                 </div>
                 <div className="mt-2 flex items-center justify-between">
                   <span className={`${mono} ${entries.some((item) => item.status === "indexed") ? "text-[#10B981]" : "text-[#EF4444]"}`}>
-                    {entries.length ? (entries.every((item) => item.status === "indexed") ? "INDEXED · 128-D READY" : "NO FACE DETECTED") : "AWAITING PHOTO"}
+                    {getProfileIndexLabel(profile, entries, engineReady, lang)}
                   </span>
                 </div>
                 {matched && <div className="mt-2 h-1 bg-[#2A2A2A]"><div className="h-full bg-[#F5B727]" style={{ width: `${activeMatch?.percentage ?? 0}%` }} /></div>}
@@ -1454,11 +1491,11 @@ export function CameraDetection() {
       <main className="order-1 flex min-h-0 w-full min-w-0 flex-col bg-[#121212] lg:order-2">
         <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-[#2A2A2A] px-2 py-1.5 lg:h-12 lg:flex-nowrap lg:gap-2 lg:overflow-hidden lg:px-3 lg:py-0">
           {!running ? (
-            <button onClick={() => void startCamera()} className={`${mono} flex h-9 items-center gap-2 rounded-sm bg-[#F5B727] px-4 font-bold text-black`}>
+            <button aria-label={cameraLabel("START CAMERA DETECTION", lang)} onClick={() => void startCamera()} className={`${mono} flex h-9 items-center gap-2 rounded-sm bg-[#F5B727] px-4 font-bold text-black`}>
               <Video className="h-4 w-4" /><span className="hidden sm:inline">{cameraLabel("START CAMERA DETECTION", lang)}</span>
             </button>
           ) : (
-            <button onClick={stopCamera} className={`${mono} flex h-9 items-center gap-2 rounded-sm border border-[#EF4444] px-4 text-[#EF4444]`}>
+            <button aria-label={cameraLabel("STOP CAMERA", lang)} onClick={stopCamera} className={`${mono} flex h-9 items-center gap-2 rounded-sm border border-[#EF4444] px-4 text-[#EF4444]`}>
               <CameraOff className="h-4 w-4" /><span className="hidden sm:inline">{cameraLabel("STOP CAMERA", lang)}</span>
             </button>
           )}
@@ -1712,7 +1749,7 @@ export function CameraDetection() {
                       <span className="block truncate text-xs font-semibold">{profile.subjectName}</span>
                       <span className={`${mono} block text-muted-foreground`}>{profile.id}</span>
                       <span className={`${mono} block ${entries.some((entry) => entry.status === "indexed") ? "text-[#10B981]" : "text-muted-foreground"}`}>
-                        {entries.length && entries.every((entry) => entry.status === "indexed") ? "INDEXED · 128-D READY" : "INDEXING / AWAITING PHOTO"}
+                        {getProfileIndexLabel(profile, entries, engineReady, lang)}
                       </span>
                     </span>
                   </button>

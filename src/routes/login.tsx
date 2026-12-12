@@ -61,8 +61,8 @@ function LoginPage() {
 
   const inputClass = "w-full border border-input bg-background px-3 py-2.5 text-sm outline-none focus:border-primary";
   return (
-    <section className="mx-auto grid min-h-[calc(100dvh-4rem)] w-full max-w-5xl content-center justify-center gap-8 px-4 py-8 md:grid-cols-2 sm:px-6">
-      <div>
+    <section className="mx-auto grid min-h-[calc(100dvh-4rem)] w-full max-w-5xl content-center justify-center justify-items-center gap-8 px-4 py-8 md:grid-cols-2 sm:px-6">
+      <div className="w-full max-w-lg">
         <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-primary">VisionTrack AI · Secure access</p>
         <h1 className="mt-3 text-3xl font-bold sm:text-4xl">{t("Command access", "الدخول إلى مركز القيادة")}</h1>
         <p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground">
@@ -74,7 +74,7 @@ function LoginPage() {
         </p>
       </div>
 
-      <Panel className="p-5 sm:p-7">
+      <Panel className="w-full max-w-lg p-5 sm:p-7">
         <div className="mb-5 flex gap-2 border-b border-border pb-3">
           <button className={`font-mono text-xs uppercase tracking-wider ${mode === "login" ? "text-primary" : "text-muted-foreground"}`} onClick={() => { setMode("login"); setError(""); }}>{t("Sign in", "تسجيل الدخول")}</button>
           <span className="text-muted-foreground">/</span>

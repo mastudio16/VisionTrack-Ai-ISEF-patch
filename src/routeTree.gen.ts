@@ -15,6 +15,7 @@ import { Route as CommandRouteImport } from './routes/command'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as DemoRouteImport } from './routes/demo'
 import { Route as DevicesRouteImport } from './routes/devices'
+import { Route as LiveDemoRouteImport } from './routes/live-demo'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OurDevicesRouteImport } from './routes/our-devices'
 import { Route as RegistryRouteImport } from './routes/registry'
@@ -68,6 +69,11 @@ const DemoRoute = DemoRouteImport.update({
 const DevicesRoute = DevicesRouteImport.update({
   id: '/devices',
   path: '/devices',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LiveDemoRoute = LiveDemoRouteImport.update({
+  id: '/live-demo',
+  path: '/live-demo',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -198,6 +204,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof DashboardRouteWithChildren
   '/demo': typeof DemoRoute
   '/devices': typeof DevicesRoute
+  '/live-demo': typeof LiveDemoRoute
   '/login': typeof LoginRoute
   '/our-devices': typeof OurDevicesRoute
   '/registry': typeof RegistryRoute
@@ -229,6 +236,7 @@ export interface FileRoutesByTo {
   '/command': typeof CommandRoute
   '/demo': typeof DemoRoute
   '/devices': typeof DevicesRoute
+  '/live-demo': typeof LiveDemoRoute
   '/login': typeof LoginRoute
   '/our-devices': typeof OurDevicesRoute
   '/registry': typeof RegistryRoute
@@ -262,6 +270,7 @@ export interface FileRoutesById {
   '/dashboard': typeof DashboardRouteWithChildren
   '/demo': typeof DemoRoute
   '/devices': typeof DevicesRoute
+  '/live-demo': typeof LiveDemoRoute
   '/login': typeof LoginRoute
   '/our-devices': typeof OurDevicesRoute
   '/registry': typeof RegistryRoute
@@ -296,6 +305,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/demo'
     | '/devices'
+    | '/live-demo'
     | '/login'
     | '/our-devices'
     | '/registry'
@@ -327,6 +337,7 @@ export interface FileRouteTypes {
     | '/command'
     | '/demo'
     | '/devices'
+    | '/live-demo'
     | '/login'
     | '/our-devices'
     | '/registry'
@@ -359,6 +370,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/demo'
     | '/devices'
+    | '/live-demo'
     | '/login'
     | '/our-devices'
     | '/registry'
@@ -392,6 +404,7 @@ export interface RootRouteChildren {
   DashboardRoute: typeof DashboardRouteWithChildren
   DemoRoute: typeof DemoRoute
   DevicesRoute: typeof DevicesRoute
+  LiveDemoRoute: typeof LiveDemoRoute
   LoginRoute: typeof LoginRoute
   OurDevicesRoute: typeof OurDevicesRoute
   RegistryRoute: typeof RegistryRoute
@@ -442,6 +455,13 @@ declare module '@tanstack/react-router' {
       path: '/devices'
       fullPath: '/devices'
       preLoaderRoute: typeof DevicesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/live-demo': {
+      id: '/live-demo'
+      path: '/live-demo'
+      fullPath: '/live-demo'
+      preLoaderRoute: typeof LiveDemoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -668,6 +688,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardRoute: DashboardRouteWithChildren,
   DemoRoute: DemoRoute,
   DevicesRoute: DevicesRoute,
+  LiveDemoRoute: LiveDemoRoute,
   LoginRoute: LoginRoute,
   OurDevicesRoute: OurDevicesRoute,
   RegistryRoute: RegistryRoute,

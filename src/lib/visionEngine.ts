@@ -1,6 +1,7 @@
 import type * as FaceApiTypes from "@vladmandic/face-api";
 import * as cocoSsd from "@tensorflow-models/coco-ssd";
 import * as tf from "@tensorflow/tfjs";
+import { readCachedDescriptor, writeCachedDescriptor } from "@/lib/faceDescriptorCache";
 
 export type ProgressCallback = (step: string, progress: number) => void;
 
@@ -60,7 +61,6 @@ let descriptorBank: IndexedDescriptor[] = [];
 let cocoModel: cocoSsd.ObjectDetection | null = null;
 let faceInputCanvas: HTMLCanvasElement | null = null;
 let objectInputCanvas: HTMLCanvasElement | null = null;
-let descriptorDbPromise: Promise<IDBDatabase> | null = null;
 let handWorker: Worker | null = null;
 let handWorkerPromise: Promise<void> | null = null;
 let handDelegate = "CPU";
@@ -100,13 +100,20 @@ function initHandWorker() {
   handWorker = new Worker(new URL("./visionWorker.js", import.meta.url), { type: "module", name: "vision-hand-landmarker" });
   const activeWorker = handWorker;
   handWorkerPromise = new Promise<void>((resolve, reject) => {
+    const initializationTimeout = window.setTimeout(() => {
+      activeWorker.terminate();
+      if (handWorker === activeWorker) handWorker = null;
+      reject(new Error("Hand landmark worker initialization timed out"));
+    }, 20_000);
     activeWorker.onmessage = (event: MessageEvent<HandWorkerResponse>) => {
       const message = event.data;
       if (message.type === "ready") {
+        window.clearTimeout(initializationTimeout);
         handDelegate = message.delegate;
         visionStatus.handReady = true;
         resolve();
       } else if (message.type === "init-error") {
+        window.clearTimeout(initializationTimeout);
         visionStatus.warnings.push(message.message);
         reject(new Error(message.message));
       } else if (message.type === "hands" || message.type === "frame-error") {
@@ -118,6 +125,7 @@ function initHandWorker() {
       }
     };
     activeWorker.onerror = (event) => {
+      window.clearTimeout(initializationTimeout);
       const error = new Error(event.message || "Hand detection worker failed");
       visionStatus.warnings.push(error.message);
       pendingHandRequests.forEach((request) => request.reject(error));
@@ -128,6 +136,11 @@ function initHandWorker() {
   }).catch((error: unknown) => {
     visionStatus.handReady = false;
     visionStatus.warnings.push(error instanceof Error ? error.message : "Hand detector is unavailable");
+    if (handWorker === activeWorker) {
+      activeWorker.terminate();
+      handWorker = null;
+    }
+    handWorkerPromise = null;
   });
   return handWorkerPromise;
 }
@@ -155,50 +168,6 @@ export function visualSimilarity(distance: number): number {
   if (distance <= 0.50) return 85 - ((distance - 0.42) / 0.08) * 10;
   if (distance <= 0.68) return 75 - ((distance - 0.50) / 0.18) * 35;
   return Math.max(0, 40 - ((distance - 0.68) / 0.32) * 40);
-}
-
-function openCacheDb(): Promise<IDBDatabase> {
-  if (descriptorDbPromise) return descriptorDbPromise;
-  descriptorDbPromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open("visiontrack-face-descriptors", 1);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains("descriptors")) {
-        request.result.createObjectStore("descriptors");
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  descriptorDbPromise.catch(() => { descriptorDbPromise = null; });
-  return descriptorDbPromise;
-}
-
-async function readCachedDescriptor(photoPath: string): Promise<number[] | null> {
-  try {
-    const db = await openCacheDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction("descriptors", "readonly");
-      const request = tx.objectStore("descriptors").get(photoPath);
-      request.onsuccess = () => resolve(request.result ?? null);
-      request.onerror = () => reject(request.error);
-    });
-  } catch {
-    return null;
-  }
-}
-
-async function writeCachedDescriptor(photoPath: string, descriptor: number[]) {
-  try {
-    const db = await openCacheDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction("descriptors", "readwrite");
-      tx.objectStore("descriptors").put(descriptor, photoPath);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    // The in-memory descriptor bank remains fully usable without IndexedDB.
-  }
 }
 
 export async function initializeVisionEngine(onProgress: ProgressCallback): Promise<void> {
@@ -253,11 +222,10 @@ export async function initializeVisionEngine(onProgress: ProgressCallback): Prom
         const warning = error instanceof Error ? error.message : "COCO-SSD object detector is unavailable";
         visionStatus.warnings.push(warning);
       }
-
       onProgress("LOADING LOCAL HAND LANDMARKER...", 78);
       try {
         await verifyLocalAsset("/models/hand_landmarker.task");
-        await initHandWorker();
+        void initHandWorker();
       } catch (error) {
         const warning = error instanceof Error ? error.message : "Hand landmark detector is unavailable";
         visionStatus.warnings.push(warning);
