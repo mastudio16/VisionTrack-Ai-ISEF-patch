@@ -1491,7 +1491,7 @@ export function CameraDetection() {
       <main className="order-1 flex min-h-0 w-full min-w-0 flex-col bg-[#121212] lg:order-2">
         <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-[#2A2A2A] px-2 py-1.5 lg:h-12 lg:flex-nowrap lg:gap-2 lg:overflow-hidden lg:px-3 lg:py-0">
           {!running ? (
-            <button aria-label={cameraLabel("START CAMERA DETECTION", lang)} onClick={() => void startCamera()} className={`${mono} flex h-9 items-center gap-2 rounded-sm bg-[#F5B727] px-4 font-bold text-black`}>
+            <button aria-label={cameraLabel("START CAMERA DETECTION", lang)} disabled={!engineReady} onClick={() => void startCamera()} className={`${mono} flex h-9 items-center gap-2 rounded-sm bg-[#F5B727] px-4 font-bold text-black disabled:cursor-not-allowed disabled:opacity-50`}>
               <Video className="h-4 w-4" /><span className="hidden sm:inline">{cameraLabel("START CAMERA DETECTION", lang)}</span>
             </button>
           ) : (
@@ -1534,6 +1534,7 @@ export function CameraDetection() {
                 <span className={`${mono}`}>{engineProgress}%</span>
               </div>
               <div className="mt-3 h-1.5 bg-[#2A2A2A]"><div className="h-full bg-[#F5B727] transition-all" style={{ width: `${engineProgress}%` }} /></div>
+              {error && <p role="alert" className="mt-3 text-xs text-[#EF4444]">{error}</p>}
             </div>
           </div>
         ) : (

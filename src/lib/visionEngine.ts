@@ -36,6 +36,8 @@ export type VisionEngineStatus = {
   faceReady: boolean;
   handReady: boolean;
   objectReady: boolean;
+  handLoading: boolean;
+  objectLoading: boolean;
   backend: string;
   warnings: string[];
 };
@@ -57,6 +59,7 @@ type HandWorkerResponse =
 
 let faceapi: typeof FaceApiTypes | null = null;
 let initPromise: Promise<void> | null = null;
+let faceInitializationPromise: Promise<void> | null = null;
 let descriptorBank: IndexedDescriptor[] = [];
 let cocoModel: cocoSsd.ObjectDetection | null = null;
 let faceInputCanvas: HTMLCanvasElement | null = null;
@@ -73,6 +76,8 @@ const visionStatus: VisionEngineStatus = {
   faceReady: false,
   handReady: false,
   objectReady: false,
+  handLoading: false,
+  objectLoading: false,
   backend: "LOADING",
   warnings: [],
 };
@@ -93,6 +98,37 @@ function verifyLocalAsset(path: string) {
   return fetch(path, { method: "HEAD", cache: "no-store" }).then((response) => {
     if (!response.ok) throw new Error(`Local model asset unavailable: ${path} (${response.status})`);
   });
+}
+
+async function withRetryTimeout<T>(
+  label: string,
+  operation: () => Promise<T>,
+  onProgress: ProgressCallback,
+  progress: number,
+  timeoutMs = 20_000,
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    onProgress(`${label} · ATTEMPT ${attempt}/3`, progress);
+    let timeoutId = 0;
+    try {
+      return await Promise.race([
+        operation(),
+        new Promise<never>((_, reject) => {
+          timeoutId = window.setTimeout(
+            () => reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)} seconds`)),
+            timeoutMs,
+          );
+        }),
+      ]);
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) await new Promise((resolve) => window.setTimeout(resolve, attempt * 300));
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }
+  throw new Error(`${label} failed after 3 attempts: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
 }
 
 function initHandWorker() {
@@ -135,12 +171,14 @@ function initHandWorker() {
     activeWorker.postMessage({ type: "initialize" });
   }).catch((error: unknown) => {
     visionStatus.handReady = false;
+    visionStatus.handLoading = false;
     visionStatus.warnings.push(error instanceof Error ? error.message : "Hand detector is unavailable");
     if (handWorker === activeWorker) {
       activeWorker.terminate();
       handWorker = null;
     }
     handWorkerPromise = null;
+    throw error;
   });
   return handWorkerPromise;
 }
@@ -176,62 +214,109 @@ export async function initializeVisionEngine(onProgress: ProgressCallback): Prom
       visionStatus.faceReady = false;
       visionStatus.handReady = false;
       visionStatus.objectReady = false;
+      visionStatus.handLoading = true;
+      visionStatus.objectLoading = true;
       visionStatus.backend = "INITIALIZING";
       visionStatus.warnings = [];
-      faceapi = await import("@vladmandic/face-api");
-
-      const sharedBackend = await setBackend(tf);
-      const faceRuntime = faceapi.tf as unknown as {
-        setBackend: (backend: string) => Promise<boolean>;
-        ready: () => Promise<void>;
-      };
-      const faceBackend = await setBackend(faceRuntime);
-      visionStatus.backend = `TFJS ${sharedBackend} · FACE ${faceBackend}`;
-
-      onProgress("LOADING SSD_MOBILENETV1...", 12);
-      await faceapi.nets.ssdMobilenetv1.loadFromUri("/models");
-      onProgress("LOADING LANDMARK_68...", 24);
-      await faceapi.nets.faceLandmark68Net.loadFromUri("/models");
-      onProgress("LOADING RESNET_128D...", 36);
-      await faceapi.nets.faceRecognitionNet.loadFromUri("/models");
-
       const warmupCanvas = document.createElement("canvas");
       warmupCanvas.width = 224;
       warmupCanvas.height = 224;
-      const warmupContext = warmupCanvas.getContext("2d");
-      warmupContext?.fillRect(0, 0, warmupCanvas.width, warmupCanvas.height);
-      const warmupTensor = tf.zeros([1, 224, 224, 3]);
-      try {
-        warmupTensor.dataSync();
-      } finally {
-        warmupTensor.dispose();
-      }
-      await faceapi.detectAllFaces(warmupCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.28 }));
-      visionStatus.faceReady = true;
+      warmupCanvas.getContext("2d")?.fillRect(0, 0, warmupCanvas.width, warmupCanvas.height);
 
-      onProgress("LOADING LOCAL COCO-SSD...", 56);
-      try {
-        await verifyLocalAsset("/models/coco-ssd/model.json");
-        cocoModel = await cocoSsd.load({
-          base: "lite_mobilenet_v2",
-          modelUrl: "/models/coco-ssd/model.json",
+      const handTask = withRetryTimeout(
+        "LOADING LOCAL HAND LANDMARKER",
+        async () => {
+          await verifyLocalAsset("/models/hand_landmarker.task");
+          await initHandWorker();
+        },
+        onProgress,
+        72,
+        22_000,
+      ).then(() => {
+        visionStatus.handLoading = false;
+      }).catch((error: unknown) => {
+        visionStatus.handLoading = false;
+        visionStatus.warnings.push(error instanceof Error ? error.message : "Hand landmark detector is unavailable");
+        throw error;
+      });
+
+      const backendTask = withRetryTimeout(
+        "INITIALIZING TFJS WEBGL",
+        async () => {
+          faceapi = await import("@vladmandic/face-api");
+          const sharedBackend = await setBackend(tf);
+          const faceRuntime = faceapi.tf as unknown as {
+            setBackend: (backend: string) => Promise<boolean>;
+            ready: () => Promise<void>;
+          };
+          const faceBackend = faceRuntime === (tf as unknown as object)
+            ? sharedBackend
+            : await setBackend(faceRuntime);
+          visionStatus.backend = faceRuntime === (tf as unknown as object)
+            ? `TFJS ${sharedBackend}`
+            : `TFJS ${sharedBackend} · FACE ${faceBackend}`;
+        },
+        onProgress,
+        8,
+      );
+
+      const faceTask = backendTask.then(async () => {
+        if (!faceapi) throw new Error("Face API failed to initialize");
+        await withRetryTimeout("LOADING SSD_MOBILENETV1", () => faceapi!.nets.ssdMobilenetv1.loadFromUri("/models"), onProgress, 18);
+        await withRetryTimeout("LOADING LANDMARK_68", () => faceapi!.nets.faceLandmark68Net.loadFromUri("/models"), onProgress, 34);
+        await withRetryTimeout("LOADING RESNET_128D", () => faceapi!.nets.faceRecognitionNet.loadFromUri("/models"), onProgress, 50);
+        onProgress("WARMING UP FACE PIPELINE...", 62);
+        tf.tidy(() => {
+          tf.zeros([1, 224, 224, 3]).dataSync();
         });
-        await cocoModel.detect(warmupCanvas, 8, 0.5);
+        await faceapi.detectAllFaces(warmupCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.28 }));
+        visionStatus.faceReady = true;
+      }).catch((error: unknown) => {
+        visionStatus.warnings.push(error instanceof Error ? error.message : "Face detector is unavailable");
+        throw error;
+      });
+      faceInitializationPromise = faceTask;
+
+      const objectTask = backendTask.then(async () => {
+        visionStatus.objectLoading = true;
+        const loadedModel = await withRetryTimeout(
+          "LOADING LOCAL COCO-SSD",
+          async () => {
+            await verifyLocalAsset("/models/coco-ssd/model.json");
+            const model = await cocoSsd.load({
+              base: "lite_mobilenet_v2",
+              modelUrl: "/models/coco-ssd/model.json",
+            });
+            await model.detect(warmupCanvas, 8, 0.5);
+            return model;
+          },
+          onProgress,
+          84,
+        );
+        cocoModel = loadedModel;
         visionStatus.objectReady = true;
-      } catch (error) {
-        const warning = error instanceof Error ? error.message : "COCO-SSD object detector is unavailable";
-        visionStatus.warnings.push(warning);
-      }
-      onProgress("LOADING LOCAL HAND LANDMARKER...", 78);
-      try {
-        await verifyLocalAsset("/models/hand_landmarker.task");
-        void initHandWorker();
-      } catch (error) {
-        const warning = error instanceof Error ? error.message : "Hand landmark detector is unavailable";
-        visionStatus.warnings.push(warning);
-      }
-      onProgress("WARMING UP MULTI-MODAL PIPELINE...", 95);
-      onProgress("VISION ENGINE READY", 100);
+        visionStatus.objectLoading = false;
+      }).catch((error: unknown) => {
+        visionStatus.objectLoading = false;
+        visionStatus.warnings.push(error instanceof Error ? error.message : "COCO-SSD object detector is unavailable");
+        throw error;
+      });
+
+      const tasks = [handTask, faceTask, objectTask];
+      const allSettled = Promise.allSettled(tasks);
+      const firstReady = Promise.race(tasks.map((task) => task.then(
+        () => undefined,
+        () => new Promise<never>(() => undefined),
+      )));
+      await Promise.race([
+        firstReady,
+        allSettled.then((results) => {
+          if (!results.some((result) => result.status === "fulfilled")) {
+            throw new Error("No local vision model became ready. Check the local model assets and retry.");
+          }
+        }),
+      ]);
+      onProgress("VISION ENGINE READY · OPTIONAL MODELS CONTINUE LOADING", 100);
     })();
   }
   try {
@@ -240,6 +325,12 @@ export async function initializeVisionEngine(onProgress: ProgressCallback): Prom
     initPromise = null;
     throw error;
   }
+}
+
+export async function waitForFaceModel(): Promise<void> {
+  if (visionStatus.faceReady) return;
+  if (!faceInitializationPromise) throw new Error("Face model initialization has not started");
+  await faceInitializationPromise;
 }
 
 export function setDescriptorBank(bank: IndexedDescriptor[]) {
