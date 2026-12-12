@@ -1,7 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 
@@ -14,9 +14,13 @@ export default defineConfig({
     {
       name: "github-pages-spa-fallback",
       apply: "build",
-      closeBundle() {
-        const outputDir = resolve(process.cwd(), "dist");
-        copyFileSync(resolve(outputDir, "index.html"), resolve(outputDir, "404.html"));
+      writeBundle(outputOptions) {
+        const outputDir = resolve(process.cwd(), outputOptions.dir ?? "dist");
+        const indexFile = resolve(outputDir, "index.html");
+        if (!existsSync(indexFile)) {
+          throw new Error(`GitHub Pages SPA fallback requires ${indexFile} to exist.`);
+        }
+        copyFileSync(indexFile, resolve(outputDir, "404.html"));
       },
     },
   ],

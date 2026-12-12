@@ -129,12 +129,21 @@ function loadCocoSsd() {
 }
 
 export function prefetchVisionRuntime() {
-  void Promise.allSettled([
-    loadTensorFlow(),
-    loadFaceApi(),
-    loadCocoSsd(),
-    import("@mediapipe/tasks-vision"),
-  ]);
+  const loaders: Array<() => Promise<unknown>> = [
+    loadTensorFlow,
+    loadFaceApi,
+    loadCocoSsd,
+    () => import("@mediapipe/tasks-vision"),
+  ];
+  void (async () => {
+    for (const load of loaders) {
+      try {
+        await runWhenIdle(load);
+      } catch {
+        // Prefetch is best-effort; normal route initialization reports model failures.
+      }
+    }
+  })();
 }
 
 function setBackend(runtime: { setBackend: (name: string) => Promise<boolean>; ready: () => Promise<void> }) {
@@ -172,11 +181,10 @@ function yieldToMainThread() {
 
 function runWhenIdle<T>(operation: () => Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const idleWindow = window as Window & {
-      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
-    };
+    const requestIdle = Reflect.get(window, "requestIdleCallback") as
+      ((callback: () => void, options?: { timeout: number }) => number) | undefined;
     const run = () => { void operation().then(resolve, reject); };
-    if (idleWindow.requestIdleCallback) idleWindow.requestIdleCallback(run, { timeout: 1000 });
+    if (requestIdle) requestIdle.call(window, run, { timeout: 1000 });
     else window.setTimeout(run, 250);
   });
 }
@@ -449,7 +457,7 @@ export async function initializeVisionEngine(
         visionStatus.objectReady = true;
         visionStatus.objectLoading = false;
         notifyStatus();
-      }).catch((error: unknown) => {
+      })().catch((error: unknown) => {
         visionStatus.objectLoading = false;
         visionStatus.warnings.push(error instanceof Error ? error.message : "COCO-SSD object detector is unavailable");
         notifyStatus();

@@ -414,6 +414,7 @@ export function CameraDetection() {
   const liveCaptureCanvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraStartControllerRef = useRef<AbortController | null>(null);
   const isStartingRef = useRef(false);
   const cameraRequestIdRef = useRef(0);
   const rafRef = useRef<number>(0);
@@ -737,6 +738,8 @@ export function CameraDetection() {
 
   const stopCamera = useCallback(() => {
     cameraRequestIdRef.current += 1;
+    cameraStartControllerRef.current?.abort();
+    cameraStartControllerRef.current = null;
     isStartingRef.current = false;
     runningRef.current = false;
     setRunning(false);
@@ -785,6 +788,8 @@ export function CameraDetection() {
 
   useEffect(() => () => {
     cameraRequestIdRef.current += 1;
+    cameraStartControllerRef.current?.abort();
+    cameraStartControllerRef.current = null;
     isStartingRef.current = false;
     runningRef.current = false;
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -851,6 +856,8 @@ export function CameraDetection() {
       isStartingRef.current = false;
       return;
     }
+    const cameraController = new AbortController();
+    cameraStartControllerRef.current = cameraController;
     try {
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -870,7 +877,7 @@ export function CameraDetection() {
         audio: false,
         video: videoConstraints,
       });
-      if (requestId !== cameraRequestIdRef.current) {
+      if (cameraController.signal.aborted || requestId !== cameraRequestIdRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -893,7 +900,7 @@ export function CameraDetection() {
         videoRef.current.muted = true;
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
-        if (requestId !== cameraRequestIdRef.current || streamRef.current !== stream) {
+        if (cameraController.signal.aborted || requestId !== cameraRequestIdRef.current || streamRef.current !== stream) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
@@ -926,6 +933,7 @@ export function CameraDetection() {
       setRunning(true);
     } catch (caught) {
       if (!isMountedRef.current || requestId !== cameraRequestIdRef.current
+        || cameraController.signal.aborted
         || (caught instanceof DOMException && caught.name === "AbortError")) return;
       if (streamRef.current?.active && videoRef.current?.readyState !== undefined && videoRef.current.readyState >= 2 && !videoRef.current.paused) {
         setError("");
@@ -949,6 +957,7 @@ export function CameraDetection() {
       }
     } finally {
       if (requestId === cameraRequestIdRef.current) isStartingRef.current = false;
+      if (cameraStartControllerRef.current === cameraController) cameraStartControllerRef.current = null;
     }
   }, [cameraSource, captureResolution, deviceId, esp32Url, facingMode, startVisionSession, t, touchMobile, updateCamera]);
 
@@ -1601,7 +1610,7 @@ export function CameraDetection() {
       && streamRef.current.getVideoTracks().some((track) => track.readyState === "live")
     : !!imageRef.current?.complete && (imageRef.current.naturalWidth > 0) && (imageRef.current.naturalHeight > 0));
   const performanceLabel = lang === "ar"
-    ? `وضع الأداء: ${performanceMode}${performanceMode === "AUTO" ? ` (${touchMobile ? "هاتف" : "حاسوب"})` : ""}`
+    ? `وضع الأداء: ${performanceMode}${performanceMode === "AUTO" ? ` (${deviceTier === "mobile" ? "هاتف" : "حاسوب"})` : ""}`
     : `PERFORMANCE MODE: ${performanceMode}${performanceMode === "AUTO" ? ` (${deviceTier.toUpperCase()})` : ""}`;
   const cyclePerformanceMode = () => setPerformanceMode((mode) => mode === "AUTO" ? "LITE" : mode === "LITE" ? "FULL" : "AUTO");
   const resolution = running && videoRef.current
@@ -1880,7 +1889,11 @@ export function CameraDetection() {
                     {!sourceIsLive && (
                       <div className="absolute inset-0 grid place-items-center bg-[#0D0D0D]/60 text-center">
                         <div>
-                          <span className={`${mono} border border-[#F5B727]/50 bg-[#0D0D0D]/90 px-2 py-1 text-[#F5B727]`}>{cameraLabel("SIGNAL LOST", lang)}</span>
+                          <span className={`${mono} border border-[#F5B727]/50 bg-[#0D0D0D]/90 px-2 py-1 text-[#F5B727]`}>
+                            {cameraSource === "local" && (videoRef.current?.readyState ?? 0) < 2
+                              ? cameraLabel("SIGNAL LOST", lang)
+                              : cameraLabel("SCANNING LIVE FEED...", lang)}
+                          </span>
                           <div className={`${mono} mt-2 text-muted-foreground`}>{cameraLabel("SCANNING LIVE FEED...", lang)}</div>
                         </div>
                       </div>

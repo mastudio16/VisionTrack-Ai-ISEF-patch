@@ -6,7 +6,7 @@ import {
   HeadContent,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { Suspense, useEffect, useLayoutEffect } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { MotionConfig } from "framer-motion";
@@ -45,7 +45,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
-        <h1 className="font-mono text-xl font-semibold uppercase tracking-widest text-det-red">⚠ Signal lost</h1>
+        <h1 className="font-mono text-xl font-semibold uppercase tracking-widest text-det-red">APPLICATION ERROR</h1>
         <p className="mt-2 text-sm text-muted-foreground">Something went wrong. Try again or head back home.</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button onClick={() => { router.invalidate(); reset(); }} className={btnClass("primary")}>Try again</button>
@@ -58,7 +58,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
 
 function RouteToastCleanup() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  useEffect(() => {
+  useLayoutEffect(() => {
     toast.dismiss();
   }, [pathname]);
   return null;
@@ -69,12 +69,11 @@ function VisionRuntimePrefetch() {
   useEffect(() => {
     if (pathname !== "/" && pathname !== "/overview") return;
     let active = true;
-    const idleWindow = window as Window & {
-      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
-      cancelIdleCallback?: (handle: number) => void;
-    };
-    const timer = idleWindow.requestIdleCallback
-      ? idleWindow.requestIdleCallback(() => {
+    const requestIdle = Reflect.get(window, "requestIdleCallback") as
+      ((callback: () => void, options?: { timeout: number }) => number) | undefined;
+    const cancelIdle = Reflect.get(window, "cancelIdleCallback") as ((handle: number) => void) | undefined;
+    const timer = requestIdle
+      ? requestIdle.call(window, () => {
         if (active) prefetchVisionRuntime();
       }, { timeout: 2000 })
       : window.setTimeout(() => {
@@ -82,7 +81,7 @@ function VisionRuntimePrefetch() {
       }, 1000);
     return () => {
       active = false;
-      if (idleWindow.cancelIdleCallback && idleWindow.requestIdleCallback) idleWindow.cancelIdleCallback(timer);
+      if (cancelIdle && requestIdle) cancelIdle.call(window, timer);
       else window.clearTimeout(timer);
     };
   }, [pathname]);
@@ -127,10 +126,12 @@ function RootComponent() {
       <AuthProvider>
       <LangProvider>
         <Navbar />
-        <main>
+        <main className="min-w-0 max-w-full overflow-x-hidden">
           <RouteToastCleanup />
           <VisionRuntimePrefetch />
-          <Outlet />
+          <Suspense fallback={<div role="status" className="grid min-h-[50vh] place-items-center px-4 font-mono text-xs uppercase tracking-widest text-muted-foreground">Loading module…</div>}>
+            <Outlet />
+          </Suspense>
         </main>
         <Footer />
         <StoreSync />

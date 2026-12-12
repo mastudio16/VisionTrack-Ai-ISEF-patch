@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FileInput, BrainCircuit, MapPinned, BellRing, UserCheck, ScanFace, Radar, Users, Hourglass, Map, Cctv, BarChart3,
   ShieldCheck, Scale, Lock, Eye, FlaskConical, Gavel, Mail,
@@ -372,6 +372,16 @@ function Team() {
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const isMountedRef = useRef(false);
+  const requestControllerRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestControllerRef.current?.abort();
+      requestControllerRef.current = null;
+    };
+  }, []);
   const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (sending) return;
@@ -381,6 +391,9 @@ function Team() {
       email: (form.elements.namedItem("email") as HTMLInputElement).value,
       message: (form.elements.namedItem("message") as HTMLTextAreaElement).value,
     };
+    const controller = new AbortController();
+    requestControllerRef.current?.abort();
+    requestControllerRef.current = controller;
     setSending(true);
     setFailed(false);
     try {
@@ -388,13 +401,17 @@ function Team() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
+        signal: controller.signal,
       });
       if (!response.ok) throw new Error("Contact request failed");
-      setSent(true);
-    } catch {
+      if (isMountedRef.current && !controller.signal.aborted) setSent(true);
+    } catch (caught) {
+      if (!isMountedRef.current || controller.signal.aborted
+        || (caught instanceof DOMException && caught.name === "AbortError")) return;
       setFailed(true);
     } finally {
-      setSending(false);
+      if (isMountedRef.current && !controller.signal.aborted) setSending(false);
+      if (requestControllerRef.current === controller) requestControllerRef.current = null;
     }
   };
   return (
