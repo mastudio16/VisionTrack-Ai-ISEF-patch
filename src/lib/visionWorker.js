@@ -39,16 +39,43 @@ async function createLandmarker(fileset, selectedDelegate, selectedModelPath) {
   return landmarker;
 }
 
+async function createLandmarkerWithTimeout(fileset, selectedDelegate, selectedModelPath, timeoutMs) {
+  let timedOut = false;
+  let timeoutId = 0;
+  const creation = createLandmarker(fileset, selectedDelegate, selectedModelPath).then((landmarker) => {
+    if (timedOut) {
+      landmarker.close();
+      return null;
+    }
+    return landmarker;
+  });
+  try {
+    const landmarker = await Promise.race([
+      creation,
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          reject(new Error(`${selectedDelegate} HandLandmarker initialization timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+    if (!landmarker) throw new Error(`${selectedDelegate} HandLandmarker finished after its initialization timeout`);
+    return landmarker;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 async function initialize() {
   const errors = [];
   for (const wasmBase of [localWasmBase, fallbackWasmBase]) {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
-        const fileset = await loadFileset(wasmBase);
         for (const modelPath of [modelAssetPath, fallbackModelAssetPath]) {
           let gpuError;
           try {
-            handLandmarker = await createLandmarker(fileset, "GPU", modelPath);
+            const gpuFileset = await loadFileset(wasmBase);
+            handLandmarker = await createLandmarkerWithTimeout(gpuFileset, "GPU", modelPath, 2500);
             delegate = "GPU";
             scope.postMessage({ type: "ready", delegate });
             return;
@@ -58,7 +85,8 @@ async function initialize() {
             handLandmarker = undefined;
           }
           try {
-            handLandmarker = await createLandmarker(fileset, "CPU", modelPath);
+            const cpuFileset = await loadFileset(wasmBase);
+            handLandmarker = await createLandmarkerWithTimeout(cpuFileset, "CPU", modelPath, 25_000);
             delegate = "CPU";
             scope.postMessage({ type: "ready", delegate });
             return;

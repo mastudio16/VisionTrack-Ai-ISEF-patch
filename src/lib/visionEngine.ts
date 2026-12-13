@@ -81,11 +81,24 @@ let cocoSsdImport: Promise<CocoSsdRuntime> | null = null;
 let visionTasksImport: Promise<VisionTasksRuntime> | null = null;
 const backendInitializations = new WeakMap<object, Promise<string>>();
 const tensorWarmups = new WeakMap<object, Promise<void>>();
+const SMALL_OBJECT_CLASSES = new Set([
+  "cell phone",
+  "laptop",
+  "remote",
+  "keyboard",
+  "mouse",
+  "bottle",
+  "cup",
+  "book",
+  "backpack",
+]);
 let initPromise: Promise<void> | null = null;
 let faceInitializationPromise: Promise<void> | null = null;
 let descriptorBank: IndexedDescriptor[] = [];
 let cocoModel: CocoSsdObjectDetection | null = null;
 let faceInputCanvas: HTMLCanvasElement | null = null;
+let handInputCanvas: HTMLCanvasElement | null = null;
+let objectInputCanvas: HTMLCanvasElement | null = null;
 let handWorker: Worker | null = null;
 let handWorkerPromise: Promise<void> | null = null;
 let objectWorker: Worker | null = null;
@@ -548,7 +561,7 @@ export async function initializeVisionEngine(
             60_000,
           );
           await warmTensorFlowOnce(runtime);
-          await runWhenIdle(() => withTimeout("COCO-SSD warm-up", () => loadedModel.detect(warmupCanvas, 15, 0.38), 30_000));
+          await runWhenIdle(() => withTimeout("COCO-SSD warm-up", () => loadedModel.detect(warmupCanvas, 20, 0.25), 30_000));
           cocoModel = loadedModel;
           if (detectorError) {
             visionStatus.warnings.push(
@@ -631,11 +644,17 @@ export async function detectLiveHands(input: VisionInput, timestamp: number, max
   const { width, height } = getInputDimensions(input);
   if (!handWorker || !visionStatus.handReady || width <= 0 || height <= 0) return [];
   const resizeScale = Math.min(1, maxWidth / width);
-  const bitmap = await createImageBitmap(input, {
-    resizeWidth: Math.max(1, Math.round(width * resizeScale)),
-    resizeHeight: Math.max(1, Math.round(height * resizeScale)),
-    resizeQuality: "medium",
-  });
+  const resizeWidth = Math.max(1, Math.round(width * resizeScale));
+  const resizeHeight = Math.max(1, Math.round(height * resizeScale));
+  if (!handInputCanvas) handInputCanvas = document.createElement("canvas");
+  if (handInputCanvas.width !== resizeWidth || handInputCanvas.height !== resizeHeight) {
+    handInputCanvas.width = resizeWidth;
+    handInputCanvas.height = resizeHeight;
+  }
+  const handContext = handInputCanvas.getContext("2d", { willReadFrequently: false, desynchronized: true });
+  if (!handContext) throw new Error("Could not create the hand inference canvas");
+  handContext.drawImage(input, 0, 0, resizeWidth, resizeHeight);
+  const bitmap = await createImageBitmap(handInputCanvas);
   const id = ++nextHandRequestId;
   const hands = await new Promise<Array<Omit<LiveHand, "gesture">>>((resolve, reject) => {
     pendingHandRequests.set(id, { resolve, reject });
@@ -696,26 +715,47 @@ export async function detectLiveObjects(
 ): Promise<LiveObject[]> {
   const dimensions = getInputDimensions(input);
   if (dimensions.width <= 0 || dimensions.height <= 0) return [];
+  const scale = Math.min(1, 416 / dimensions.width, 312 / dimensions.height);
+  const inputWidth = Math.max(1, Math.round(dimensions.width * scale));
+  const inputHeight = Math.max(1, Math.round(dimensions.height * scale));
+  if (!objectInputCanvas) objectInputCanvas = document.createElement("canvas");
+  if (objectInputCanvas.width !== inputWidth || objectInputCanvas.height !== inputHeight) {
+    objectInputCanvas.width = inputWidth;
+    objectInputCanvas.height = inputHeight;
+  }
+  const context = objectInputCanvas.getContext("2d", { willReadFrequently: false, desynchronized: true });
+  if (!context) throw new Error("Could not create the object inference canvas");
+  context.drawImage(input, 0, 0, inputWidth, inputHeight);
   if (objectWorker && visionStatus.objectReady && !cocoModel) {
-    const bitmap = await createImageBitmap(input);
+    const bitmap = await createImageBitmap(objectInputCanvas);
     const id = ++nextObjectRequestId;
     return new Promise<LiveObject[]>((resolve, reject) => {
       pendingObjectRequests.set(id, { resolve, reject });
-      objectWorker?.postMessage({ type: "frame", id, bitmap, timestamp, includeCenterCrop }, [bitmap]);
+      objectWorker?.postMessage({
+        type: "frame",
+        id,
+        bitmap,
+        timestamp,
+        includeCenterCrop,
+        frameWidth: dimensions.width,
+        frameHeight: dimensions.height,
+      }, [bitmap]);
     });
   }
   if (!cocoModel) return [];
-  const detections: CocoSsdDetectedObject[] = await cocoModel.detect(input, 20, 0.3);
+  const detections: CocoSsdDetectedObject[] = await cocoModel.detect(objectInputCanvas, 20, 0.25);
   return detections.map(({ bbox, class: className, score }) => ({
     bbox: {
-      x: bbox[0],
-      y: bbox[1],
-      width: bbox[2],
-      height: bbox[3],
+      x: bbox[0] * dimensions.width / inputWidth,
+      y: bbox[1] * dimensions.height / inputHeight,
+      width: bbox[2] * dimensions.width / inputWidth,
+      height: bbox[3] * dimensions.height / inputHeight,
     },
     className,
     score,
-  }));
+  })).filter((object) => object.score >= (
+    SMALL_OBJECT_CLASSES.has(object.className.toLowerCase()) ? 0.26 : 0.25
+  ));
 }
 
 export function disposeVisionEngine() {
@@ -732,6 +772,8 @@ export function disposeVisionEngine() {
   cocoModel?.dispose();
   cocoModel = null;
   faceInputCanvas = null;
+  handInputCanvas = null;
+  objectInputCanvas = null;
   faceInitializationPromise = null;
   visionStatus.faceReady = false;
   visionStatus.faceLoading = false;

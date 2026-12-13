@@ -1755,16 +1755,15 @@ export function CameraDetection() {
     };
 
     const runObjectInference = (now: number) => {
-      if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current || !isFrameReady(source) || !engineStatus.objectReady || objectBusyRef.current || tensorflowBusyRef.current) return;
+      if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current || !isFrameReady(source) || !engineStatus.objectReady || objectBusyRef.current) return;
       objectBusyRef.current = true;
-      tensorflowBusyRef.current = true;
       const start = performance.now();
       const includeCenterCrop = objectInferenceCountRef.current % 2 === 0;
       objectInferenceCountRef.current += 1;
-      void detectLiveObjects(source, 0, now, includeCenterCrop).then((nextObjects) => {
+      void detectLiveObjects(source, 416, now, includeCenterCrop).then((nextObjects) => {
         if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
         const deduplicatedObjects = suppressObjectDuplicates(nextObjects).filter((object) =>
-          object.score >= (SMALL_OBJECT_CLASSES.has(object.className.toLowerCase()) ? 0.32 : 0.38),
+          object.score >= (SMALL_OBJECT_CLASSES.has(object.className.toLowerCase()) ? 0.26 : 0.25),
         );
         const elapsed = Math.round(performance.now() - start);
         setInferenceTimes((current) => ({ ...current, objects: elapsed }));
@@ -1792,11 +1791,11 @@ export function CameraDetection() {
           () => `TRK-${String(++trackSequenceRef.current).padStart(2, "0")}`,
           (candidate, _previous, bbox) => ({ ...candidate.value, bbox }),
           {
-            spawn: 0.3,
-            keep: 0.3,
+            spawn: 0.25,
+            keep: 0.22,
             alpha: 0.72,
-            maxMissedFrames: 5,
-            gracePeriodMs: 1800,
+            maxMissedFrames: 3,
+            gracePeriodMs: 1200,
           },
         ).map(({ value, meta }) => ({ ...value, ...meta }));
         setObjects(renderedObjectsRef.current);
@@ -1813,7 +1812,6 @@ export function CameraDetection() {
         setInferenceError(message);
       }).finally(() => {
         objectBusyRef.current = false;
-        tensorflowBusyRef.current = false;
       });
     };
 
@@ -1869,7 +1867,7 @@ export function CameraDetection() {
           watchdogFrameCountRef.current += 1;
           if (engineStatus.handReady && showHands) runHandInference(now);
           if (engineStatus.faceReady) runFaceInference(now);
-          if (engineStatus.objectReady && showObjects && inferenceFrame % 6 === 0) runObjectInference(now);
+          if (engineStatus.objectReady && showObjects && inferenceFrame % 4 === 0) runObjectInference(now);
           if (showFaceMesh && faceMeshReady && inferenceFrame % 3 === 0) runFaceMeshInference(now);
         }
 

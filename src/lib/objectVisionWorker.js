@@ -35,7 +35,7 @@ async function initialize() {
     const fileset = await loadFileset();
     const options = {
       runningMode: "VIDEO",
-      scoreThreshold: 0.3,
+      scoreThreshold: 0.25,
       maxResults: 20,
     };
 
@@ -82,20 +82,30 @@ function intersectionOverUnion(a, b) {
   return union > 0 ? intersection / union : 0;
 }
 
-function mapDetections(detections, offsetX = 0, offsetY = 0) {
+function mapDetections(
+  detections,
+  offsetX,
+  offsetY,
+  frameWidth,
+  frameHeight,
+  inputWidth,
+  inputHeight,
+) {
   return detections.flatMap((detection) => {
     const box = detection.boundingBox;
     const category = detection.categories[0];
     if (!box || !category) return [];
     const className = category.categoryName || category.displayName || "object";
-    const minimumScore = SMALL_OBJECT_CLASSES.has(className.toLowerCase()) ? 0.32 : 0.38;
+    const minimumScore = SMALL_OBJECT_CLASSES.has(className.toLowerCase()) ? 0.26 : 0.25;
     if (category.score < minimumScore) return [];
+    const scaleX = frameWidth / inputWidth;
+    const scaleY = frameHeight / inputHeight;
     return [{
       bbox: {
-        x: box.originX + offsetX,
-        y: box.originY + offsetY,
-        width: box.width,
-        height: box.height,
+        x: (box.originX + offsetX) * scaleX,
+        y: (box.originY + offsetY) * scaleY,
+        width: box.width * scaleX,
+        height: box.height * scaleY,
       },
       className,
       score: category.score,
@@ -123,10 +133,18 @@ scope.onmessage = async (event) => {
   }
 
   if (message.type !== "frame") return;
-  const { id, bitmap, timestamp, includeCenterCrop } = message;
+  const { id, bitmap, timestamp, includeCenterCrop, frameWidth, frameHeight } = message;
   try {
     if (!objectDetector) throw new Error("EfficientDet object model is not initialized");
-    const objects = mapDetections(objectDetector.detectForVideo(bitmap, timestamp).detections);
+    const objects = mapDetections(
+      objectDetector.detectForVideo(bitmap, timestamp).detections,
+      0,
+      0,
+      frameWidth,
+      frameHeight,
+      bitmap.width,
+      bitmap.height,
+    );
     if (includeCenterCrop) {
       const cropWidth = Math.max(1, Math.round(bitmap.width * 0.55));
       const cropHeight = Math.max(1, Math.round(bitmap.height * 0.55));
@@ -136,7 +154,15 @@ scope.onmessage = async (event) => {
       try {
         crop = await createImageBitmap(bitmap, cropX, cropY, cropWidth, cropHeight);
         const cropDetections = objectDetector.detectForVideo(crop, timestamp + 0.01).detections;
-        objects.push(...mapDetections(cropDetections, cropX, cropY));
+        objects.push(...mapDetections(
+          cropDetections,
+          cropX,
+          cropY,
+          frameWidth,
+          frameHeight,
+          bitmap.width,
+          bitmap.height,
+        ));
       } catch (error) {
         console.warn(`[EfficientDet] Center-crop pass failed; retaining full-frame detections: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
