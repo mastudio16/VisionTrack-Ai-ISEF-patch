@@ -2211,8 +2211,8 @@ export function CameraDetection() {
     : captureResolution;
 
   return (
-    <div className="fixed inset-x-0 top-14 bottom-0 z-30 grid min-w-0 max-w-full grid-cols-1 grid-rows-[auto_auto_auto] items-start overflow-x-hidden overflow-y-auto bg-[#121212] text-foreground lg:top-16 lg:grid-rows-1 lg:grid-cols-[minmax(220px,260px)_minmax(0,1fr)_minmax(240px,300px)] lg:items-stretch lg:overflow-hidden">
-      <aside className="order-3 hidden min-h-0 min-w-0 flex-col border-e border-[#2A2A2A] bg-[#141414] lg:order-1 lg:flex">
+    <div className="fixed inset-x-0 top-[57px] bottom-0 z-30 grid min-w-0 max-w-full grid-cols-1 grid-rows-[auto_auto_auto] items-start overflow-x-hidden overflow-y-auto bg-[#121212] text-foreground lg:top-16 xl:grid-rows-1 xl:grid-cols-[260px_minmax(0,1fr)_280px] xl:items-stretch xl:overflow-hidden">
+      <aside className="order-3 hidden min-h-0 min-w-0 flex-col border-e border-[#2A2A2A] bg-[#141414] xl:order-1 xl:flex">
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#2A2A2A] px-3">
           <div>
             <div className={`${mono} text-foreground`}>{cameraLabel("OPT-IN REFERENCE DATASET", lang)}</div>
@@ -2314,7 +2314,7 @@ export function CameraDetection() {
         </div>
       </aside>
 
-      <main className="relative z-0 order-1 flex min-h-0 w-full min-w-0 max-w-full flex-col overflow-x-hidden bg-[#121212] lg:order-2">
+      <main className="relative z-0 order-1 flex min-h-0 w-full min-w-0 max-w-full flex-col overflow-x-hidden bg-[#121212] xl:order-2">
         <div className="flex min-h-12 max-w-full shrink-0 flex-wrap items-center gap-1 overflow-x-hidden border-b border-[#2A2A2A] px-2 py-1.5 lg:h-auto lg:min-h-12 lg:gap-1.5 lg:px-2 lg:py-1">
           {!running ? (
             <button aria-label={cameraLabel("START CAMERA DETECTION", lang)} disabled={isStartingRef.current} onClick={() => void startCamera()} className={`${mono} flex h-9 shrink-0 items-center gap-2 rounded-sm bg-[#F5B727] px-3 font-bold text-black disabled:cursor-not-allowed disabled:opacity-50`}>
@@ -2369,7 +2369,7 @@ export function CameraDetection() {
           {faceMeshError && showFaceMesh && <span className={`${mono} max-w-full min-w-0 truncate text-[9px] text-[#EF4444]`}>FACE MESH: {faceMeshError}</span>}
         </div>
 
-          <div className="relative aspect-[4/3] w-full min-w-0 shrink-0 p-0 lg:aspect-auto lg:min-h-0 lg:flex-1 lg:p-3">
+          <div className="relative aspect-video w-full min-w-0 shrink-0 p-0 xl:aspect-auto xl:min-h-0 xl:flex-1 xl:p-3">
             <div ref={stageRef} className="relative h-full w-full overflow-hidden border border-[#2A2A2A] bg-[#0D0D0D]">
               <video
                 ref={videoRef}
@@ -2449,7 +2449,7 @@ export function CameraDetection() {
                 </div>
               )}
               {cameraSource === "local" && (
-                <button onClick={flipCamera} className="absolute right-2.5 top-2.5 z-20 border border-[#F5B727]/70 bg-[#0D0D0D]/70 px-2.5 py-2 font-mono text-[10px] uppercase tracking-wider text-[#F5B727] backdrop-blur-md lg:hidden">
+                <button onClick={flipCamera} className="absolute right-2.5 top-2.5 z-20 border border-[#F5B727]/70 bg-[#0D0D0D]/70 px-2.5 py-2 font-mono text-[10px] uppercase tracking-wider text-[#F5B727] backdrop-blur-md xl:hidden">
                     {lang === "ar" ? `قلب الكاميرا · ${facingMode === "user" ? "أمامي" : "خلفي"}` : `FLIP CAMERA · ${facingMode === "user" ? "FRONT" : "REAR"}`}
                 </button>
               )}
@@ -2467,7 +2467,7 @@ export function CameraDetection() {
             </div>
           </div>
 
-        <div className="grid min-h-14 shrink-0 grid-cols-2 border-t border-[#2A2A2A] bg-[#141414] sm:grid-cols-4 lg:grid-cols-4 2xl:grid-cols-8">
+        <div data-tablet-grid="keep" className="grid min-h-14 shrink-0 grid-cols-2 border-t border-[#2A2A2A] bg-[#141414] sm:grid-cols-4 2xl:grid-cols-8">
           {[
             ["RENDER FPS", `${fps} FPS`],
             ["LATENCY", `${latency} ms`],
@@ -2486,7 +2486,7 @@ export function CameraDetection() {
         </div>
       </main>
 
-      <aside className="relative z-10 order-2 flex w-full min-w-0 max-w-full flex-col overflow-x-hidden border-y border-[#2A2A2A] bg-[#141414] lg:order-3 lg:min-h-0 lg:border-y-0">
+      <aside className="relative z-10 order-2 flex w-full min-w-0 max-w-full flex-col overflow-x-hidden border-y border-[#2A2A2A] bg-[#141414] xl:order-3 xl:min-h-0 xl:border-y-0">
         <div className="flex h-12 shrink-0 items-center border-b border-[#2A2A2A] px-3">
           <span className={`${mono}`}>{cameraLabel("MATCH COMPARISON & OPERATOR REVIEW", lang)}</span>
         </div>
@@ -2583,7 +2583,7 @@ export function CameraDetection() {
         </div>
       </aside>
 
-      <section className="order-3 space-y-3 p-3 lg:hidden">
+      <section className="order-3 space-y-3 p-3 xl:hidden">
         <details className="border border-[#2A2A2A] bg-[#141414]">
           <summary className="cursor-pointer px-3 py-3 font-mono text-[10px] uppercase tracking-[0.08em] text-[#F5B727]">
             {cameraLabel("REFERENCE DATASET", lang)} · {indexedCount} {lang === "ar" ? "مفهرسة" : "INDEXED"}

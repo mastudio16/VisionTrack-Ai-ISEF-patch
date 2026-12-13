@@ -26,38 +26,38 @@ export function Navbar() {
   return (
     <>
     <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-7xl items-center gap-1.5 px-3 sm:gap-6 sm:px-6 lg:h-16">
-        <Link to="/" className="flex min-w-0 shrink-0 items-center gap-1.5" aria-label="VisionTrack AI home">
+      <div className="mx-auto flex min-h-14 max-w-7xl items-center gap-1 px-3 py-2.5 sm:gap-2 sm:px-4 lg:h-16 lg:min-h-0 lg:gap-2 lg:px-3 lg:py-0 xl:gap-3">
+        <Link to="/" className="flex min-w-0 shrink items-center gap-1 lg:shrink-0 lg:gap-1.5" aria-label="VisionTrack AI home">
           <Logo />
-          <span className="text-sm font-bold tracking-tight sm:text-lg">VisionTrack<span className="text-primary"> AI</span></span>
-          <span dir="ltr" className="rounded-sm border border-primary/50 px-1 font-mono text-[10px] uppercase leading-4 text-primary">v2</span>
+          <span className="whitespace-nowrap text-[13px] font-bold tracking-tight sm:text-sm lg:text-sm">VisionTrack<span className="text-primary"> AI</span></span>
+          <span dir="ltr" className="shrink-0 rounded-sm border border-primary/50 px-1 font-mono text-[9px] uppercase leading-4 text-primary">V2</span>
         </Link>
-        <nav className="ms-auto hidden items-center gap-1 lg:flex" aria-label="Main">
+        <nav className="ms-auto hidden items-center gap-0 xl:gap-1 lg:flex" aria-label="Main">
           {links.map((l) => (
-            <Link key={l.to} to={l.to} activeOptions={{ exact: true }} className={`whitespace-nowrap px-3 py-2 font-mono text-xs uppercase text-muted-foreground transition-colors hover:text-foreground ${lang === "ar" ? "" : "tracking-wider"}`} activeProps={{ className: "text-primary" }}>
+            <Link key={l.to} to={l.to} activeOptions={{ exact: true }} className={`whitespace-nowrap px-1 py-2 font-mono text-[10px] uppercase text-muted-foreground transition-colors hover:text-foreground lg:text-xs ${lang === "ar" ? "" : "tracking-wide"}`} activeProps={{ className: "text-primary" }}>
               {l.label}
             </Link>
           ))}
         </nav>
-        <div className="ms-auto flex min-w-0 items-center gap-1.5 sm:gap-3 xl:ms-0">
-          <div className="flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[8px] uppercase tracking-wider text-success sm:gap-2 sm:text-[10px] sm:tracking-widest">
+        <div className="ms-auto flex shrink-0 items-center gap-1 lg:ms-1 xl:gap-2">
+          <div className="flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[8px] uppercase tracking-wider text-success lg:gap-1 lg:text-[9px] xl:gap-2 xl:text-[10px] xl:tracking-widest">
             <span className="relative flex h-2 w-2"><span className="absolute inset-0 rounded-full bg-success animate-ping-soft" /><span className="relative h-2 w-2 rounded-full bg-success" /></span>
-            <span className="hidden sm:inline">{t("System Online", "النظام متصل")}</span>
+            <span className="hidden lg:inline">{t("System Online", "النظام متصل")}</span>
           </div>
           {user ? (
-            <button onClick={() => void logout()} className={`${btnClass("outline", "sm")} inline-flex shrink-0 whitespace-nowrap items-center justify-center px-2 py-1.5 text-[10px] sm:px-3.5 sm:text-xs lg:hidden xl:inline-flex`}>
+            <button onClick={() => void logout()} className={`${btnClass("outline", "sm")} inline-flex shrink-0 whitespace-nowrap items-center justify-center px-2 py-1.5 text-[10px] xl:px-3 xl:text-xs`}>
               {t("Sign out", "خروج")}
             </button>
           ) : (
-            <Link to="/login" className={`${btnClass("outline", "sm")} inline-flex shrink-0 whitespace-nowrap items-center justify-center px-2 py-1.5 text-[10px] sm:px-3.5 sm:text-xs lg:hidden xl:inline-flex`}>
+            <Link to="/login" className={`${btnClass("outline", "sm")} inline-flex shrink-0 whitespace-nowrap items-center justify-center px-2 py-1.5 text-[10px] xl:px-3 xl:text-xs`}>
               {t("Sign in", "دخول")}
             </Link>
           )}
-          <div className="hidden xl:block"><NoteBell /></div>
-          <button onClick={() => setLang(lang === "en" ? "ar" : "en")} className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap px-2 py-1.5 sm:px-3`} aria-label="Toggle language">
+          <div className="hidden 2xl:block"><NoteBell /></div>
+          <button onClick={() => setLang(lang === "en" ? "ar" : "en")} className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap px-2 py-1.5 text-[10px] xl:px-2`} aria-label="Toggle language">
             {lang === "en" ? "عربي" : "EN"}
           </button>
-          <button className="grid h-10 w-10 shrink-0 place-items-center border border-border lg:hidden" onClick={() => setOpen(!open)} aria-label={t("Menu", "القائمة")} aria-expanded={open}>
+          <button className="grid h-9 w-9 shrink-0 place-items-center border border-border lg:hidden" onClick={() => setOpen(!open)} aria-label={t("Menu", "القائمة")} aria-expanded={open}>
             {open ? <X /> : <Menu />}
           </button>
         </div>
@@ -79,7 +79,7 @@ export function Navbar() {
               animate={{ x: 0 }}
               exit={{ x: lang === "ar" ? "-100%" : "100%" }}
               transition={{ type: "tween", duration: 0.25, ease: "easeOut" }}
-              className={`fixed inset-y-0 z-50 flex h-[100dvh] w-72 max-w-[85vw] flex-col border-border bg-background pb-[env(safe-area-inset-bottom)] shadow-2xl lg:hidden ${lang === "ar" ? "left-0 border-e" : "right-0 border-s"}`}
+              className={`fixed inset-y-0 z-50 flex h-[100dvh] w-full flex-col border-border bg-background pb-[env(safe-area-inset-bottom)] shadow-2xl sm:w-80 lg:hidden ${lang === "ar" ? "left-0 border-e" : "right-0 border-s"}`}
               aria-label="Menu"
             >
               <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-5">

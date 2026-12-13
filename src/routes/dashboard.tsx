@@ -53,8 +53,8 @@ function DashboardLayout() {
     </div>
   );
   return (
-    <div className="flex min-h-[calc(100dvh-3.5rem)] min-w-0 flex-col lg:min-h-[calc(100vh-4rem)] lg:flex-row">
-      <aside className="min-w-0 shrink-0 border-b border-border bg-card/40 p-2 lg:w-56 lg:border-b-0 lg:border-e lg:p-3">
+    <div className="flex min-h-[calc(100dvh-3.5rem)] min-w-0 flex-col xl:min-h-[calc(100dvh-4rem)] xl:flex-row">
+      <aside className="min-w-0 shrink-0 border-b border-border bg-card/40 p-2 xl:w-56 xl:border-b-0 xl:border-e xl:p-3">
         <div className="mb-2 grid grid-cols-1 gap-1" aria-label={t("Application modules", "وحدات التطبيق")}>
           <Link
             to="/dashboard"
@@ -69,7 +69,7 @@ function DashboardLayout() {
             <CarFront className="h-4 w-4 shrink-0" />{t("Smart Mobility", "التنقل الذكي")}
           </Link>}
         </div>
-        <nav className="grid grid-cols-1 gap-1 lg:flex lg:flex-col" aria-label={t("Dashboard", "لوحة القيادة")}>
+        <nav className="grid grid-cols-1 gap-1 xl:flex xl:flex-col" aria-label={t("Dashboard", "لوحة القيادة")}>
           {nav.map((n) => (
             <Link key={n.to} to={n.to} activeOptions={{ exact: n.exact }} className="flex min-w-0 items-center gap-2 px-2 py-2.5 font-mono text-[10px] uppercase tracking-wide text-muted-foreground hover:text-foreground sm:gap-3 sm:px-3 sm:text-xs sm:tracking-wider" activeProps={{ className: "bg-primary/10 text-primary" }}>
               <n.i className="h-4 w-4 shrink-0" /><span className="min-w-0 break-words">{n.l}</span>
@@ -82,7 +82,7 @@ function DashboardLayout() {
             <Settings className="h-4 w-4 shrink-0" /><span className="min-w-0 break-words">{t("Settings", "الإعدادات")}</span>
           </Link>
         </nav>
-        <div className="hidden lg:block"><PinnedViews /></div>
+        <div className="hidden xl:block"><PinnedViews /></div>
       </aside>
       <div className="min-w-0 flex-1"><div className="px-4 pt-4 sm:px-6"><WatchStrip /></div><Outlet /></div>
       <EscalationRunner />

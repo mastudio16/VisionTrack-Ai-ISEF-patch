@@ -93,11 +93,9 @@ function Hero() {
   ];
 
   return (
-    <section className="relative isolate min-h-[calc(100vh-4rem)] overflow-hidden scanlines">
-      <MediaCycle layers={HERO_LAYERS} />
-      <div className="absolute inset-0 bg-gradient-to-t from-background via-background/75 to-background/60" />
-
-      <div className="absolute inset-0 hidden sm:block">
+    <section className="relative isolate min-h-[calc(100dvh-56px)] lg:min-h-[calc(100dvh-64px)] scanlines">
+      <MediaCycle layers={HERO_LAYERS} className="pointer-events-none z-[-2]" />
+      <div className="pointer-events-none absolute inset-0 z-[-1] hidden opacity-15 sm:block">
         {boxes.map((b, i) => <DetectionBox key={i} {...b} confidence={b.conf} color="yellow" jitter delay={1 + i * 0.2} />)}
         <DetectionBox label="POTENTIAL MATCH" confidence={87} color="red" x={74} y={46} w={5.5} h={19} delay={2.2} alert />
         <svg className="absolute inset-0 h-full w-full" aria-hidden>
@@ -106,8 +104,9 @@ function Hero() {
 
         </svg>
       </div>
+      <div className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-t from-background via-background/75 to-background/60" />
 
-      <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-7xl flex-col justify-center px-4 py-12 sm:px-6 sm:py-20 lg:min-h-[calc(100vh-4rem)]">
+      <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-56px)] max-w-7xl flex-col justify-center px-4 py-8 md:min-h-[calc(100dvh-56px)] md:px-6 md:py-12 lg:min-h-[calc(100dvh-64px)] lg:py-14">
         <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4, duration: 0.8 }} className="max-w-3xl">
           <div dir="ltr" className="mb-5 inline-block bg-det-magenta px-1.5 font-mono text-xs font-semibold leading-5 text-ink">
             ⚠ {t("Golden Hours protocol", "بروتوكول الساعات الذهبية")}
@@ -119,13 +118,13 @@ function Hero() {
           <p className="mt-6 max-w-xl text-lg font-medium text-foreground/80 sm:text-xl">
             {t("AI-powered computer vision to find missing persons during the Golden Hours.", "نظام رؤية حاسوبية يساعد في العثور على المفقودين خلال الساعات الأولى الحاسمة.")}
           </p>
-          <div className="mt-10 flex flex-wrap gap-3">
-            <Link to="/demo" className={btnClass("primary", "lg")}>{t("Launch Live Demo", "جرّب العرض الحي")}</Link>
-            <Link to="/report" className={btnClass("outline", "lg")}>{t("Try the Report Demo", "جرّب نموذج البلاغ التجريبي")}</Link>
+          <div className="mt-8 flex flex-col gap-3 sm:mt-10 sm:flex-row">
+            <Link to="/demo" className={`${btnClass("primary", "lg")} w-full sm:w-auto`}>{t("Launch Live Demo", "جرّب العرض الحي")}</Link>
+            <Link to="/report" className={`${btnClass("outline", "lg")} w-full sm:w-auto`}>{t("Try the Report Demo", "جرّب نموذج البلاغ التجريبي")}</Link>
           </div>
           <p className="mt-3 max-w-xl text-sm text-muted-foreground">{t("Demo only: reports are not sent to our team or the authorities. For a real emergency in Egypt, call the police on 122.", "للعرض التجريبي فقط: لا تُرسَل البلاغات إلى فريقنا أو السلطات. في حالات الطوارئ الحقيقية في مصر، اتصل بالشرطة على الرقم 122.")}</p>
         </motion.div>
-        <HudText className="mt-12" lines={["SYSTEM STATUS: ONLINE", `ACCURACY: ${n.acc}%`, `CAMERAS: ${n.cams} ACTIVE`, `FRAMES: ${n.frames.toLocaleString("en")}`, "MODEL: VISIONTRACK v2"]} />
+        <HudText className="mt-8 sm:mt-10" lines={["SYSTEM STATUS: ONLINE", `ACCURACY: ${n.acc}%`, `CAMERAS: ${n.cams} ACTIVE`, `FRAMES: ${n.frames.toLocaleString("en")}`, "MODEL: VISIONTRACK v2"]} />
       </div>
     </section>
   );

@@ -162,15 +162,15 @@ img, svg, video, canvas, iframe {
     -webkit-overflow-scrolling: touch;
   }
 
-  /* Ensure camera video & overlay canvas fit mobile screens cleanly */
-  video, canvas {
-    max-width: 100% !important;
-    height: auto !important;
-  }
-
   /* Touch-friendly tap targets */
   button, a[role="button"] {
     min-height: 36px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1279px) {
+  :is([class*="sm:grid-cols-"], [class*="md:grid-cols-"], [class*="lg:grid-cols-"]):not([data-tablet-grid="keep"]) {
+    grid-template-columns: minmax(0, 1fr) !important;
   }
 }
 

@@ -95,7 +95,7 @@ export function LiveDemo() {
   const top = cameras.find((c) => c.id === matchCams[0])!;
 
   return (
-    <div className="grid w-full min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.1fr)]">
+    <div className="grid w-full min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.1fr)]">
       {/* Profile panel */}
       <Panel title={t("Missing person", "الشخص المفقود")} className="min-w-0">
         <div className="space-y-4 p-4">
