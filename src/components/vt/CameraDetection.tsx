@@ -31,6 +31,7 @@ import {
   getDescriptorBank,
   getTensorCount,
   getVisionEngineStatus,
+  isTensorFlowObjectModelActive,
   indexReferencePhoto,
   initializeVisionEngine,
   matchDescriptor,
@@ -618,7 +619,7 @@ export function CameraDetection() {
   const lastTierDowngradeAtRef = useRef(0);
   const objectInferenceCountRef = useRef(0);
   const faceAbsenceTimerRef = useRef<number | null>(null);
-  const tensorflowBusyRef = useRef(false);
+  const isProcessingRef = useRef(false);
   const overlayFacesRef = useRef<OverlayFace[]>([]);
   const renderedHandsRef = useRef<TrackedHand[]>([]);
   const renderedObjectsRef = useRef<TrackedObject[]>([]);
@@ -861,14 +862,35 @@ export function CameraDetection() {
   useEffect(() => {
     if (!engineReady) return;
     let elapsed = 0;
-    const timer = window.setInterval(() => {
+    let timer: number | null = null;
+    const pollStatus = () => {
       const status = getVisionEngineStatus();
       setEngineStatus(status);
       updateRuntime({ ...status, tensorCount: getTensorCount() });
       elapsed += 500;
-      if ((!status.faceLoading && !status.handLoading && !status.objectLoading) || elapsed >= 90_000) window.clearInterval(timer);
-    }, 500);
-    return () => window.clearInterval(timer);
+      if ((!status.faceLoading && !status.handLoading && !status.objectLoading) || elapsed >= 90_000) {
+        if (timer !== null) window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const stopPolling = () => {
+      if (timer !== null) window.clearInterval(timer);
+      timer = null;
+    };
+    const startPolling = () => {
+      if (document.hidden || timer !== null) return;
+      timer = window.setInterval(pollStatus, 500);
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) stopPolling();
+      else startPolling();
+    };
+    startPolling();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [engineReady, updateRuntime]);
 
   useEffect(() => {
@@ -1038,6 +1060,7 @@ export function CameraDetection() {
     setRunning(false);
     setSourceReady(false);
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = 0;
     overlayFacesRef.current = [];
     renderedHandsRef.current = [];
     renderedObjectsRef.current = [];
@@ -1094,6 +1117,15 @@ export function CameraDetection() {
     updateRuntime({ ...getVisionEngineStatus(), tensorCount: getTensorCount() });
   }, [updateCamera]);
 
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.hidden) stopCamera();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    if (document.hidden) stopCamera();
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [stopCamera]);
+
   useEffect(() => () => {
     cameraRequestIdRef.current += 1;
     cameraStartControllerRef.current?.abort();
@@ -1107,7 +1139,12 @@ export function CameraDetection() {
       videoRef.current.srcObject = null;
     }
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = 0;
+    if (faceAbsenceTimerRef.current !== null) window.clearTimeout(faceAbsenceTimerRef.current);
+    faceAbsenceTimerRef.current = null;
     if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
+    reconnectTimerRef.current = null;
+    imageRef.current?.removeAttribute("src");
   }, []);
 
   const runCameraPreflight = useCallback(async (requestId: number) => {
@@ -1415,9 +1452,9 @@ export function CameraDetection() {
     };
 
     const runFaceInference = (now: number) => {
-      if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current || !isFrameReady(source) || !engineStatus.faceReady || faceBusyRef.current || tensorflowBusyRef.current) return;
+      if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current || !isFrameReady(source) || !engineStatus.faceReady || faceBusyRef.current || isProcessingRef.current) return;
       faceBusyRef.current = true;
-      tensorflowBusyRef.current = true;
+      isProcessingRef.current = true;
       const start = performance.now();
       const includeDescriptors = !lastDescriptorAtRef.current || now - lastDescriptorAtRef.current >= 750;
       if (includeDescriptors) lastDescriptorAtRef.current = now;
@@ -1621,7 +1658,7 @@ export function CameraDetection() {
         setLiveSignal(false);
       }).finally(() => {
         faceBusyRef.current = false;
-        tensorflowBusyRef.current = false;
+        isProcessingRef.current = false;
       });
     };
 
@@ -1707,7 +1744,10 @@ export function CameraDetection() {
 
     const runObjectInference = (now: number) => {
       if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current || !isFrameReady(source) || !engineStatus.objectReady || objectBusyRef.current) return;
+      const usesTensorFlow = isTensorFlowObjectModelActive();
+      if (usesTensorFlow && isProcessingRef.current) return;
       objectBusyRef.current = true;
+      if (usesTensorFlow) isProcessingRef.current = true;
       const start = performance.now();
       const includeCenterCrop = objectInferenceCountRef.current % 2 === 0;
       objectInferenceCountRef.current += 1;
@@ -1763,6 +1803,7 @@ export function CameraDetection() {
         setInferenceError(message);
       }).finally(() => {
         objectBusyRef.current = false;
+        if (usesTensorFlow) isProcessingRef.current = false;
       });
     };
 

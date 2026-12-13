@@ -387,11 +387,30 @@ export function VisionBoxAiHud({
     }
     let frameId = 0;
     const animate = () => {
+      if (document.hidden) {
+        frameId = 0;
+        return;
+      }
       drawOverlay();
       frameId = window.requestAnimationFrame(animate);
     };
-    frameId = window.requestAnimationFrame(animate);
-    return () => window.cancelAnimationFrame(frameId);
+    const startAnimation = () => {
+      if (!document.hidden && !frameId) frameId = window.requestAnimationFrame(animate);
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (frameId) window.cancelAnimationFrame(frameId);
+        frameId = 0;
+      } else {
+        startAnimation();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    startAnimation();
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (frameId) window.cancelAnimationFrame(frameId);
+    };
   }, [active, aiEnabled, drawOverlay, visibleDetections]);
 
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export type CycleLayer = { src: string; kind: "video" | "img"; poster?: string };
 
@@ -16,9 +16,26 @@ export function MediaCycle({
   intervalMs?: number;
   className?: string;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [i, setI] = useState(0);
   const [prev, setPrev] = useState<number | null>(null);
   const [ready, setReady] = useState<number>(0);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const pauseVideos = () => {
+      container?.querySelectorAll("video").forEach((video) => {
+        if (document.hidden) video.pause();
+        else void video.play().catch(() => {});
+      });
+    };
+    document.addEventListener("visibilitychange", pauseVideos);
+    if (document.hidden) pauseVideos();
+    return () => {
+      document.removeEventListener("visibilitychange", pauseVideos);
+      container?.querySelectorAll("video").forEach((video) => video.pause());
+    };
+  }, []);
 
   // Preload the next image so it's ready before it fades in.
   useEffect(() => {
@@ -30,14 +47,31 @@ export function MediaCycle({
   }, [i, layers]);
 
   useEffect(() => {
-    if (layers.length < 2) return;
-    const id = setInterval(() => {
+    let id: number | null = null;
+    const advance = () => {
       setI((v) => {
         setPrev(v);
         return (v + 1) % layers.length;
       });
-    }, intervalMs);
-    return () => clearInterval(id);
+    };
+    const stopCycle = () => {
+      if (id !== null) window.clearInterval(id);
+      id = null;
+    };
+    const startCycle = () => {
+      if (layers.length < 2 || document.hidden || id !== null) return;
+      id = window.setInterval(advance, intervalMs);
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) stopCycle();
+      else startCycle();
+    };
+    startCycle();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      stopCycle();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [layers.length, intervalMs]);
 
   // Safety net: if a file is slow, show it anyway after a moment.
@@ -54,7 +88,7 @@ export function MediaCycle({
   }, [prev, ready, i]);
 
   return (
-    <div className={`absolute inset-0 isolate overflow-hidden ${className}`} aria-hidden>
+    <div ref={containerRef} className={`absolute inset-0 isolate overflow-hidden ${className}`} aria-hidden>
       {layers.map((l, k) => {
         if (k !== i && k !== prev) return null;
         const active = k === i;

@@ -39,19 +39,45 @@ export function LiveDemo() {
   useEffect(() => {
     isMountedRef.current = true;
     const tick = () => setClock(new Date().toISOString().slice(11, 19));
-    tick();
-    const id = setInterval(tick, 1000);
+    let id: number | null = null;
+    const stopClock = () => {
+      if (id !== null) window.clearInterval(id);
+      id = null;
+    };
+    const startClock = () => {
+      if (document.hidden || id !== null) return;
+      tick();
+      id = window.setInterval(tick, 1000);
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopClock();
+        if (phaseTimerRef.current !== null) window.clearTimeout(phaseTimerRef.current);
+        phaseTimerRef.current = null;
+        setPhase((current) => current === "scanning" ? "idle" : current);
+      } else {
+        startClock();
+      }
+    };
+    startClock();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       isMountedRef.current = false;
-      clearInterval(id);
+      stopClock();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (phaseTimerRef.current !== null) window.clearTimeout(phaseTimerRef.current);
+      phaseTimerRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     let active = true;
-    const controller = new AbortController();
+    let requestController: AbortController | null = null;
+    let timer: number | null = null;
     const refreshHardware = async () => {
+      if (!active || document.hidden || requestController) return;
+      const controller = new AbortController();
+      requestController = controller;
       try {
         const [nodesResponse, alertsResponse] = await Promise.all([
           fetch("/api/demo/hardware-nodes", { cache: "no-store", signal: controller.signal }),
@@ -70,14 +96,31 @@ export function LiveDemo() {
         if (!active || controller.signal.aborted
           || (caught instanceof DOMException && caught.name === "AbortError")) return;
         // The simulated camera wall remains usable when its optional API is unavailable.
+      } finally {
+        if (requestController === controller) requestController = null;
       }
     };
-    void refreshHardware();
-    const timer = window.setInterval(() => void refreshHardware(), 2000);
+    const stopPolling = () => {
+      if (timer !== null) window.clearInterval(timer);
+      timer = null;
+      requestController?.abort();
+      requestController = null;
+    };
+    const startPolling = () => {
+      if (!active || document.hidden || timer !== null) return;
+      void refreshHardware();
+      timer = window.setInterval(() => void refreshHardware(), 2000);
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) stopPolling();
+      else startPolling();
+    };
+    startPolling();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       active = false;
-      controller.abort();
-      window.clearInterval(timer);
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, []);
 

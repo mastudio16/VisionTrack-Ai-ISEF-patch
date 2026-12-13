@@ -1342,13 +1342,18 @@ function DetectionCanvas({ videoRef, analysis }: {
       }
     };
 
+    let resumeAfterVisibility = false;
     const animate = () => {
+      if (document.hidden) {
+        animationFrame = 0;
+        return;
+      }
       draw();
       if (!video.paused && !video.ended) animationFrame = requestAnimationFrame(animate);
       else animationFrame = 0;
     };
     const startAnimation = () => {
-      if (!animationFrame) animationFrame = requestAnimationFrame(animate);
+      if (!document.hidden && !animationFrame) animationFrame = requestAnimationFrame(animate);
     };
     const redraw = () => {
       if (!video.paused && !video.ended) {
@@ -1359,8 +1364,22 @@ function DetectionCanvas({ videoRef, analysis }: {
       animationFrame = 0;
       draw();
     };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        resumeAfterVisibility = !video.paused && !video.ended;
+        video.pause();
+        if (animationFrame) cancelAnimationFrame(animationFrame);
+        animationFrame = 0;
+      } else if (resumeAfterVisibility) {
+        resumeAfterVisibility = false;
+        void video.play().then(redraw).catch(redraw);
+      } else {
+        redraw();
+      }
+    };
     const observer = new ResizeObserver(redraw);
     observer.observe(canvas.parentElement ?? canvas);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     video.addEventListener("loadedmetadata", redraw);
     video.addEventListener("timeupdate", redraw);
     video.addEventListener("seeked", redraw);
@@ -1371,6 +1390,7 @@ function DetectionCanvas({ videoRef, analysis }: {
     return () => {
       if (animationFrame) cancelAnimationFrame(animationFrame);
       observer.disconnect();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       video.removeEventListener("loadedmetadata", redraw);
       video.removeEventListener("timeupdate", redraw);
       video.removeEventListener("seeked", redraw);

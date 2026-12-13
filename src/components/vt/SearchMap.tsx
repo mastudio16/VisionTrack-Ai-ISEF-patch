@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { Map as LeafletMap, Circle as LeafletCircle, Marker as LeafletMarker, LayerGroup } from "leaflet";
+import type { Map as LeafletMap, Circle as LeafletCircle, Marker as LeafletMarker, LayerGroup, TileLayer as LeafletTileLayer } from "leaflet";
 import { cameras } from "@/data/mock";
 
 type GeoPos = { lat: number; lng: number };
@@ -115,77 +115,146 @@ export function SearchMap({ origin, radiusKm, pins = [], trajectories = [], matc
   // Create the map once, client-side only (Leaflet is browser-only).
   useEffect(() => {
     let cancelled = false;
+    let createdMap: LeafletMap | null = null;
+    let fitFrame = 0;
+    const tileTimeouts = new Set<number>();
     (async () => {
-      const L = (await import("leaflet")).default;
-      await import("leaflet/dist/leaflet.css");
-      if (cancelled || !holder.current || lib.current) return;
-      const map = L.map(holder.current, {
-        zoomControl: false,
-        attributionControl: !compact,
-        dragging: interactive,
-        scrollWheelZoom: false,
-        doubleClickZoom: false,
-        boxZoom: false,
-        keyboard: false,
-        touchZoom: interactive,
-        zoomSnap: 0.1,
-      });
-      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
-        attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics",
-        maxZoom: 19,
-        keepBuffer: 6,
-        updateWhenZooming: false,
-      }).addTo(map);
-      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}", {
-        attribution: "",
-        opacity: 0.55,
-        maxZoom: 19,
-        keepBuffer: 6,
-        updateWhenZooming: false,
-      }).addTo(map);
-
-      const lt = layers.current;
-      // Camera pins
-      lt.cams = L.layerGroup(
-        showMockCameras ? cameras.map((c) => {
-          const hit = matches.includes(c.id);
-          return L.marker([c.pos.lat, c.pos.lng], {
-            icon: L.divIcon({
-              className: "",
-              html: `<div class="relative -translate-x-1/2 -translate-y-1/2">${hit
-                ? `<span class="absolute -inset-1.5 rounded-full bg-det-red/50 animate-ping-soft"></span><span class="relative block h-3 w-3 rounded-full bg-det-red glow-red"></span><span dir="ltr" class="absolute left-4 -top-1 whitespace-nowrap bg-det-red px-1 font-mono text-[9px] font-bold text-ink">${c.id}</span>`
-                : `<span class="block h-2.5 w-2.5 rotate-45 border border-det-cyan bg-background shadow-[0_0_6px_var(--det-cyan)]"></span>${compact ? "" : `<span dir="ltr" class="absolute left-4 -top-1 whitespace-nowrap font-mono text-[9px] text-det-cyan/80">${c.id}</span>`}`}</div>`,
-              iconSize: [0, 0],
-            }),
+      try {
+        const [leaflet] = await Promise.all([
+          import("leaflet"),
+          import("leaflet/dist/leaflet.css"),
+        ]);
+        if (cancelled || !holder.current || lib.current) return;
+        const L = leaflet.default;
+        const addTileTimeout = (layer: LeafletTileLayer) => {
+          const timers = new WeakMap<HTMLImageElement, number>();
+          const clearTimer = (event: { tile?: unknown }) => {
+            if (!(event.tile instanceof HTMLImageElement)) return;
+            const timeout = timers.get(event.tile);
+            if (timeout === undefined) return;
+            window.clearTimeout(timeout);
+            tileTimeouts.delete(timeout);
+            timers.delete(event.tile);
+          };
+          layer.on("tileloadstart", (event) => {
+            const tile = "tile" in event ? event.tile : null;
+            if (!(tile instanceof HTMLImageElement)) return;
+            const timeout = window.setTimeout(() => {
+              tileTimeouts.delete(timeout);
+              tile.src = "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=";
+            }, 8000);
+            timers.set(tile, timeout);
+            tileTimeouts.add(timeout);
           });
-        }) : [],
-      ).addTo(map);
-      lt.detectionPins = L.layerGroup().addTo(map);
-      renderDetectionPins(L, lt.detectionPins, pinsRef.current ?? []);
-      lt.trajectories = L.layerGroup().addTo(map);
-      renderTrajectories(L, lt.trajectories, trajectoriesRef.current ?? []);
-      // Search radius: heat fill + dashed boundary
-      lt.glow = L.circle([origin.lat, origin.lng], { radius: radiusKm * 1000, stroke: false, fillColor: "var(--det-red)", fillOpacity: 0.18 }).addTo(map);
-      lt.ring = L.circle([origin.lat, origin.lng], { radius: radiusKm * 1000, color: "var(--warning)", weight: 1.5, dashArray: "5 6", fill: false }).addTo(map);
-      // Last-seen marker
-      lt.last = L.marker([origin.lat, origin.lng], {
-        icon: L.divIcon({
-          className: "",
-          html: `<div class="relative -translate-x-1/2 -translate-y-1/2"><span class="absolute -inset-2 rounded-full bg-warning/40 animate-ping-soft"></span><span class="relative block h-3.5 w-3.5 rounded-full border-2 border-foreground bg-warning"></span>${compact ? "" : `<span dir="ltr" class="absolute left-5 -top-1 whitespace-nowrap bg-warning px-1 font-mono text-[9px] font-bold text-ink">LAST SEEN</span>`}</div>`,
-          iconSize: [0, 0],
-        }),
-      }).addTo(map);
-      if (interactive) {
-        lt.picks = L.layerGroup().addTo(map);
-        map.on("click", (e) => onPickRef.current?.({ lat: e.latlng.lat, lng: e.latlng.lng }));
+          layer.on("tileload", clearTimer);
+          layer.on("tileerror", clearTimer);
+          return layer;
+        };
+        const map = L.map(holder.current, {
+          zoomControl: false,
+          attributionControl: !compact,
+          dragging: interactive,
+          scrollWheelZoom: false,
+          doubleClickZoom: false,
+          boxZoom: false,
+          keyboard: false,
+          touchZoom: interactive,
+          zoomSnap: 0.1,
+        });
+        createdMap = map;
+        addTileTimeout(
+          L.tileLayer(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            {
+              attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics",
+              maxZoom: 19,
+              keepBuffer: 2,
+              updateWhenZooming: false,
+              errorTileUrl: "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=",
+            },
+          ),
+        ).addTo(map);
+        addTileTimeout(
+          L.tileLayer(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",
+            {
+              attribution: "",
+              opacity: 0.55,
+              maxZoom: 19,
+              keepBuffer: 2,
+              updateWhenZooming: false,
+              errorTileUrl: "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=",
+            },
+          ),
+        ).addTo(map);
+
+        const lt = layers.current;
+        // Camera pins
+        lt.cams = L.layerGroup(
+          showMockCameras
+            ? cameras.map((c) => {
+                const hit = matches.includes(c.id);
+                return L.marker([c.pos.lat, c.pos.lng], {
+                  icon: L.divIcon({
+                    className: "",
+                    html: `<div class="relative -translate-x-1/2 -translate-y-1/2">${
+                      hit
+                        ? `<span class="absolute -inset-1.5 rounded-full bg-det-red/50 animate-ping-soft"></span><span class="relative block h-3 w-3 rounded-full bg-det-red glow-red"></span><span dir="ltr" class="absolute left-4 -top-1 whitespace-nowrap bg-det-red px-1 font-mono text-[9px] font-bold text-ink">${c.id}</span>`
+                        : `<span class="block h-2.5 w-2.5 rotate-45 border border-det-cyan bg-background shadow-[0_0_6px_var(--det-cyan)]"></span>${compact ? "" : `<span dir="ltr" class="absolute left-4 -top-1 whitespace-nowrap font-mono text-[9px] text-det-cyan/80">${c.id}</span>`}`
+                    }</div>`,
+                    iconSize: [0, 0],
+                  }),
+                });
+              })
+            : [],
+        ).addTo(map);
+        lt.detectionPins = L.layerGroup().addTo(map);
+        renderDetectionPins(L, lt.detectionPins, pinsRef.current ?? []);
+        lt.trajectories = L.layerGroup().addTo(map);
+        renderTrajectories(L, lt.trajectories, trajectoriesRef.current ?? []);
+        // Search radius: heat fill + dashed boundary
+        lt.glow = L.circle([origin.lat, origin.lng], {
+          radius: radiusKm * 1000,
+          stroke: false,
+          fillColor: "var(--det-red)",
+          fillOpacity: 0.18,
+        }).addTo(map);
+        lt.ring = L.circle([origin.lat, origin.lng], {
+          radius: radiusKm * 1000,
+          color: "var(--warning)",
+          weight: 1.5,
+          dashArray: "5 6",
+          fill: false,
+        }).addTo(map);
+        // Last-seen marker
+        lt.last = L.marker([origin.lat, origin.lng], {
+          icon: L.divIcon({
+            className: "",
+            html: `<div class="relative -translate-x-1/2 -translate-y-1/2"><span class="absolute -inset-2 rounded-full bg-warning/40 animate-ping-soft"></span><span class="relative block h-3.5 w-3.5 rounded-full border-2 border-foreground bg-warning"></span>${compact ? "" : `<span dir="ltr" class="absolute left-5 -top-1 whitespace-nowrap bg-warning px-1 font-mono text-[9px] font-bold text-ink">LAST SEEN</span>`}</div>`,
+            iconSize: [0, 0],
+          }),
+        }).addTo(map);
+        if (interactive) {
+          lt.picks = L.layerGroup().addTo(map);
+          map.on("click", (e) => onPickRef.current?.({ lat: e.latlng.lat, lng: e.latlng.lng }));
+        }
+        map.setView([origin.lat, origin.lng], 14);
+        lib.current = { L, map };
+        // Position the view on the search radius once measured
+        fitFrame = requestAnimationFrame(() => fit(map, origin, fitKm ?? radiusKm, false));
+      } catch {
+        createdMap?.remove();
+        if (!cancelled) {
+          holder.current?.setAttribute("data-map-unavailable", "true");
+          console.warn("Leaflet map unavailable; showing the background fallback.");
+        }
       }
-      map.setView([origin.lat, origin.lng], 14);
-      lib.current = { L, map };
-      // Position the view on the search radius once measured
-      requestAnimationFrame(() => fit(map, origin, fitKm ?? radiusKm, false));
     })();
     return () => {
       cancelled = true;
+      if (fitFrame) cancelAnimationFrame(fitFrame);
+      tileTimeouts.forEach((timeout) => window.clearTimeout(timeout));
+      tileTimeouts.clear();
       lib.current?.map.remove();
       lib.current = null;
       layers.current = {};

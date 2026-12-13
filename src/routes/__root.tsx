@@ -88,6 +88,26 @@ function VisionRuntimePrefetch() {
   return null;
 }
 
+function ExternalFontStylesheet() {
+  useEffect(() => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=JetBrains+Mono:wght@400;600;700&family=Inter+Tight:wght@400;500;700;800&family=Caveat+Brush&family=VT323&display=swap";
+    const timeout = window.setTimeout(() => link.remove(), 5000);
+    link.onload = () => window.clearTimeout(timeout);
+    link.onerror = () => {
+      window.clearTimeout(timeout);
+      link.remove();
+    };
+    document.head.append(link);
+    return () => {
+      window.clearTimeout(timeout);
+      if (!link.sheet) link.remove();
+    };
+  }, []);
+  return null;
+}
+
 export const Route = createRootRoute({
   staticData: { sitemap: false },
   head: () => ({
@@ -107,7 +127,6 @@ export const Route = createRootRoute({
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=JetBrains+Mono:wght@400;600;700&family=Inter+Tight:wght@400;500;700;800&family=Caveat+Brush&family=VT323&display=swap" },
       { rel: "icon", type: "image/png", href: "/favicon.png" },
       { rel: "apple-touch-icon", type: "image/png", href: "/apple-touch-icon.png" },
 
@@ -122,6 +141,7 @@ function RootComponent() {
   return (
     <>
       <HeadContent />
+      <ExternalFontStylesheet />
       <MotionConfig reducedMotion="user">
       <AuthProvider>
       <LangProvider>

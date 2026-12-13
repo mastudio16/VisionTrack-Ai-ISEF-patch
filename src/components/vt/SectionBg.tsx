@@ -25,16 +25,26 @@ export function SectionBg({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let intersecting = false;
+    const syncPlayback = () => {
+      if (!intersecting || document.hidden) el.pause();
+      else void el.play().catch(() => {});
+    };
     const io = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
-        if (entry?.isIntersecting) void el.play().catch(() => {});
-        else el.pause();
+        intersecting = Boolean(entry?.isIntersecting);
+        syncPlayback();
       },
       { threshold: 0.05 },
     );
     io.observe(el);
-    return () => io.disconnect();
+    document.addEventListener("visibilitychange", syncPlayback);
+    return () => {
+      io.disconnect();
+      document.removeEventListener("visibilitychange", syncPlayback);
+      el.pause();
+    };
   }, [video]);
 
   return (

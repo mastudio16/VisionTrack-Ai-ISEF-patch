@@ -431,6 +431,10 @@ export function getTensorCount() {
   return tensorflowRuntime?.memory().numTensors ?? 0;
 }
 
+export function isTensorFlowObjectModelActive() {
+  return cocoModel !== null;
+}
+
 export function euclideanDistance(a: Float32Array, b: Float32Array): number {
   let sum = 0;
   for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
