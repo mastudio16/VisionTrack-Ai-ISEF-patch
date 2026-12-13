@@ -2369,7 +2369,7 @@ export function CameraDetection() {
           {faceMeshError && showFaceMesh && <span className={`${mono} max-w-full min-w-0 truncate text-[9px] text-[#EF4444]`}>FACE MESH: {faceMeshError}</span>}
         </div>
 
-          <div className="relative aspect-video w-full min-w-0 shrink-0 p-0 xl:aspect-auto xl:min-h-0 xl:flex-1 xl:p-3">
+          <div className="relative aspect-[3/4] max-h-[72dvh] min-h-[420px] w-full min-w-0 shrink-0 overflow-hidden p-0 md:aspect-video md:max-h-none md:min-h-0 md:overflow-visible xl:aspect-auto xl:flex-1 xl:p-3">
             <div ref={stageRef} className="relative h-full w-full overflow-hidden border border-[#2A2A2A] bg-[#0D0D0D]">
               <video
                 ref={videoRef}
@@ -2396,7 +2396,7 @@ export function CameraDetection() {
                     setRunning(true);
                   }
                 }}
-                className={`absolute inset-0 h-full w-full object-contain ${cameraSource === "local" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
+                className={`absolute inset-0 h-full w-full object-cover md:object-contain ${cameraSource === "local" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
               />
               <img
                 ref={imageRef}
@@ -2421,9 +2421,9 @@ export function CameraDetection() {
                     setError("ESP32-CAM reconnect failed. Returned to integrated camera selection.");
                   }
                 }}
-                className={`absolute inset-0 h-full w-full object-contain ${cameraSource === "esp32" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
+                className={`absolute inset-0 h-full w-full object-cover md:object-contain ${cameraSource === "esp32" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
               />
-              <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain" />
+              <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10 h-full w-full object-cover md:object-contain" />
               {preflightVisible && (
                 <div className="absolute inset-0 z-30 grid place-items-center bg-[#0D0D0D]/95 p-4">
                   <div className="w-full max-w-sm border border-[#F5B727]/40 bg-[#141414] p-4 shadow-xl">
