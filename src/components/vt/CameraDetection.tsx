@@ -470,8 +470,9 @@ function detectDeviceTier(): DeviceTier {
   if (typeof navigator === "undefined" || typeof window === "undefined") return 3;
   const nav = navigator as Navigator & { deviceMemory?: number };
   const mobileUserAgent = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent);
+  const cores = nav.hardwareConcurrency || 0;
+  if (cores >= 4 && !mobileUserAgent) return 1;
   const touchTablet = nav.maxTouchPoints > 0 && window.innerWidth < 1024;
-  const cores = nav.hardwareConcurrency || 4;
   const memory = nav.deviceMemory ?? (cores >= 8 ? 8 : cores >= 6 ? 6 : 4);
   const probe = document.createElement("canvas");
   const webgl2 = probe.getContext("webgl2");
@@ -651,8 +652,10 @@ export function CameraDetection() {
   const faceMeshRequestIdRef = useRef(0);
   const faceMeshLandmarksRef = useRef<Array<Array<{ x: number; y: number; z: number }>>>([]);
   const inferenceSamplesRef = useRef<number[]>([]);
+  const watchdogFrameCountRef = useRef(0);
   const lastTierDowngradeAtRef = useRef(0);
   const objectInferenceCountRef = useRef(0);
+  const faceAbsenceTimerRef = useRef<number | null>(null);
   const tensorflowBusyRef = useRef(false);
   const overlayFacesRef = useRef<OverlayFace[]>([]);
   const renderedHandsRef = useRef<TrackedHand[]>([]);
@@ -1062,6 +1065,10 @@ export function CameraDetection() {
 
   const stopCamera = useCallback(() => {
     cameraRequestIdRef.current += 1;
+    if (faceAbsenceTimerRef.current !== null) {
+      window.clearTimeout(faceAbsenceTimerRef.current);
+      faceAbsenceTimerRef.current = null;
+    }
     cameraStartControllerRef.current?.abort();
     cameraStartControllerRef.current = null;
     isStartingRef.current = false;
@@ -1075,6 +1082,16 @@ export function CameraDetection() {
     trackingRef.current.clear();
     trackSequenceRef.current = 0;
     lastDescriptorAtRef.current = 0;
+    activeMatchRef.current = null;
+    activeMatchEventIdRef.current = null;
+    setActiveMatch(null);
+    peakRef.current = null;
+    setPeak(0);
+    setLiveSignal(false);
+    lastLiveCropAtRef.current = 0;
+    const liveCanvas = liveCaptureCanvasRef.current;
+    liveCanvas?.getContext("2d")?.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
+    watchdogFrameCountRef.current = 0;
     inferenceSamplesRef.current = [];
     objectInferenceCountRef.current = 0;
     faceMeshRequestIdRef.current += 1;
@@ -1299,7 +1316,7 @@ export function CameraDetection() {
         overlayFacesRef.current = [];
         renderedHandsRef.current = [];
         renderedObjectsRef.current = [];
-        lastDescriptorAtRef.current = 0;
+        lastDescriptorAtRef.current = performance.now();
         inferenceSamplesRef.current = [];
         objectInferenceCountRef.current = 0;
         faceMeshRequestIdRef.current += 1;
@@ -1341,25 +1358,6 @@ export function CameraDetection() {
     }
   }, [cameraSource, captureResolution, deviceId, deviceTier, esp32Url, facingMode, performanceMode, runCameraPreflight, startVisionSession, t, touchMobile, updateCamera]);
 
-  useEffect(() => {
-    if (!running || cameraSource !== "local" || performanceMode !== "AUTO") return;
-    const track = streamRef.current?.getVideoTracks()[0];
-    if (!track) return;
-    const size = deviceTier === 1
-      ? { width: 1280, height: 720 }
-      : deviceTier === 2
-        ? { width: 854, height: 480 }
-        : { width: 480, height: 360 };
-    let active = true;
-    void track.applyConstraints({
-      width: { ideal: size.width },
-      height: { ideal: size.height },
-    }).catch((caught: unknown) => {
-      if (active) console.warn("Unable to apply adaptive camera resolution:", caught);
-    });
-    return () => { active = false; };
-  }, [cameraSource, deviceTier, performanceMode, running]);
-
   const flipCamera = useCallback(() => {
     if (cameraSource !== "local") return;
     const nextFacing = facingMode === "user" ? "environment" : "user";
@@ -1383,11 +1381,8 @@ export function CameraDetection() {
     let reportedDraw = false;
     let fpsTime = performance.now();
     let active = true;
-    const activeTier = performanceMode === "FULL" ? 1 : performanceMode === "LITE" ? 3 : deviceTier;
-    const inferenceStride = activeTier === 2 ? 2 : 1;
-    const handInputWidth = activeTier === 1 ? 256 : activeTier === 2 ? 224 : 192;
-    const faceInputWidth = activeTier === 1 ? 320 : activeTier === 2 ? 224 : 192;
-    const descriptorInterval = activeTier === 1 ? 500 : activeTier === 2 ? 800 : 1200;
+    const handInputWidth = 160;
+    const faceInputWidth = 160;
 
     const syncCanvasGeometry = () => {
       syncOverlayCanvasGeometry(stage, source, canvas);
@@ -1433,18 +1428,24 @@ export function CameraDetection() {
       otherObjects: number;
       eligibleMatches: number;
     }> = {}) => {
-      const samples = inferenceSamplesRef.current;
-      samples.push(elapsed);
-      if (samples.length > 15) samples.shift();
-      const average = samples.reduce((sum, value) => sum + value, 0) / samples.length;
-      if (
-        performanceMode === "AUTO"
-        && average > 55
-        && deviceTier < 3
-        && performance.now() - lastTierDowngradeAtRef.current >= 5000
-      ) {
-        lastTierDowngradeAtRef.current = performance.now();
-        setDeviceTier((tier) => (tier < 3 ? (tier + 1) as DeviceTier : tier));
+      if (watchdogFrameCountRef.current > 30) {
+        const samples = inferenceSamplesRef.current;
+        samples.push(elapsed);
+        if (samples.length > 15) samples.shift();
+        const average = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+        const nav = navigator as Navigator & { deviceMemory?: number };
+        const desktopBrowser = (nav.hardwareConcurrency || 0) >= 4
+          && !/Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent);
+        if (
+          performanceMode === "AUTO"
+          && average > 55
+          && !desktopBrowser
+          && deviceTier < 3
+          && performance.now() - lastTierDowngradeAtRef.current >= 5000
+        ) {
+          lastTierDowngradeAtRef.current = performance.now();
+          setDeviceTier((tier) => (tier < 3 ? (tier + 1) as DeviceTier : tier));
+        }
       }
       latencyRef.current = elapsed;
       setLatency(elapsed);
@@ -1467,7 +1468,7 @@ export function CameraDetection() {
       faceBusyRef.current = true;
       tensorflowBusyRef.current = true;
       const start = performance.now();
-      const includeDescriptors = !lastDescriptorAtRef.current || now - lastDescriptorAtRef.current >= descriptorInterval;
+      const includeDescriptors = !lastDescriptorAtRef.current || now - lastDescriptorAtRef.current >= 750;
       if (includeDescriptors) lastDescriptorAtRef.current = now;
       const detectionTask = includeDescriptors
         ? detectLiveFaces(source, true, faceInputWidth)
@@ -1479,6 +1480,27 @@ export function CameraDetection() {
         setInferenceTimes((current) => ({ ...current, face: elapsed }));
         setFaceCount(faces.length);
         setInferenceError("");
+        if (faces.length === 0) {
+          if (faceAbsenceTimerRef.current === null) {
+            faceAbsenceTimerRef.current = window.setTimeout(() => {
+              faceAbsenceTimerRef.current = null;
+              if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
+              activeMatchRef.current = null;
+              setActiveMatch(null);
+              activeMatchEventIdRef.current = null;
+              setLiveSignal(false);
+              pendingIdentityRef.current = null;
+              lastLiveCropAtRef.current = 0;
+              peakRef.current = null;
+              setPeak(0);
+              const liveCanvas = liveCaptureCanvasRef.current;
+              liveCanvas?.getContext("2d")?.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
+            }, 300);
+          }
+        } else if (faceAbsenceTimerRef.current !== null) {
+          window.clearTimeout(faceAbsenceTimerRef.current);
+          faceAbsenceTimerRef.current = null;
+        }
 
         let highest = 0;
         const priorFaces = overlayFacesRef.current;
@@ -1550,8 +1572,8 @@ export function CameraDetection() {
               return !prior || jumped
                 ? point
                 : {
-                  x: prior.x + (point.x - prior.x) * 0.65,
-                  y: prior.y + (point.y - prior.y) * 0.65,
+                  x: prior.x + (point.x - prior.x) * 0.92,
+                  y: prior.y + (point.y - prior.y) * 0.92,
                 };
             });
             return { ...candidate.value, box, points };
@@ -1559,9 +1581,9 @@ export function CameraDetection() {
           {
             spawn: 0.28,
             keep: 0.28,
-            alpha: 0.75,
-            maxMissedFrames: 3,
-            gracePeriodMs: 350,
+            alpha: 0.92,
+            maxMissedFrames: 0,
+            gracePeriodMs: 0,
           },
         );
         overlayFacesRef.current = trackedFaces.map(({ value, meta }) => ({
@@ -1712,11 +1734,11 @@ export function CameraDetection() {
             };
           },
           {
-            spawn: 0.5,
+            spawn: 0.45,
             keep: 0.42,
-            alpha: 0.78,
-            maxMissedFrames: 5,
-            gracePeriodMs: 500,
+            alpha: 0.92,
+            maxMissedFrames: 0,
+            gracePeriodMs: 0,
           },
         ).map(({ value, meta }) => ({ ...value, ...meta }));
         setHands(renderedHandsRef.current);
@@ -1806,7 +1828,7 @@ export function CameraDetection() {
       const { width, height } = getFrameDimensions(source);
       if (!width || !height) return;
       faceMeshBusyRef.current = true;
-      const inputWidth = activeTier === 1 ? 256 : activeTier === 2 ? 224 : 192;
+      const inputWidth = 160;
       const scale = Math.min(1, inputWidth / width);
       void createImageBitmap(source, {
         resizeWidth: Math.max(1, Math.round(width * scale)),
@@ -1829,14 +1851,7 @@ export function CameraDetection() {
       });
     };
 
-    const taskKinds: Array<"hands" | "face" | "objects" | "mesh"> = [];
-    if (engineStatus.handReady && showHands) taskKinds.push("hands");
-    if (engineStatus.faceReady) taskKinds.push("face");
-    if (engineStatus.objectReady && showObjects) taskKinds.push("objects");
-    if (showFaceMesh && faceMeshReady) taskKinds.push("mesh");
-
     let inferenceFrame = 0;
-    let scheduleIndex = 0;
     const tick = (now: number) => {
       if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
       if (isFrameReady(source)) {
@@ -1851,16 +1866,11 @@ export function CameraDetection() {
 
         if (!document.hidden) {
           inferenceFrame += 1;
-          if (inferenceFrame % inferenceStride === 0) {
-            if (taskKinds.length) {
-              const task = taskKinds[scheduleIndex % taskKinds.length];
-              scheduleIndex += 1;
-              if (task === "hands") runHandInference(now);
-              else if (task === "face") runFaceInference(now);
-              else if (task === "objects") runObjectInference(now);
-              else runFaceMeshInference(now);
-            }
-          }
+          watchdogFrameCountRef.current += 1;
+          if (engineStatus.handReady && showHands) runHandInference(now);
+          if (engineStatus.faceReady) runFaceInference(now);
+          if (engineStatus.objectReady && showObjects && inferenceFrame % 6 === 0) runObjectInference(now);
+          if (showFaceMesh && faceMeshReady && inferenceFrame % 3 === 0) runFaceMeshInference(now);
         }
 
         overlayFacesRef.current.forEach(({ box, points, detectionScore, match, similarity, sharpness, trackId, startedAt, movement, velocity, velocityX, velocityY, lastSeenAt }) => {
@@ -2060,6 +2070,8 @@ export function CameraDetection() {
         if (
           performanceMode === "AUTO"
           && nextFps < 22
+          && watchdogFrameCountRef.current > 30
+          && !((navigator.hardwareConcurrency || 0) >= 4 && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
           && deviceTier < 3
           && now - lastTierDowngradeAtRef.current >= 5000
         ) {
