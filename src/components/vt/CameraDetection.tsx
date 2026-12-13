@@ -77,6 +77,40 @@ type OverlayFace = {
   match: MatchResult | null;
   similarity: number;
   sharpness: number;
+  trackId: string;
+  startedAt: number;
+  movement: "STATIONARY" | "MOVING";
+  velocity: number;
+};
+
+type TrackBox = { x: number; y: number; width: number; height: number };
+type TrackKind = "FACE" | "HAND" | "OBJECT";
+type TrackMeta = {
+  trackId: string;
+  startedAt: number;
+  movement: "STATIONARY" | "MOVING";
+  velocity: number;
+};
+type TrackedHand = LiveHand & TrackMeta;
+type TrackedObject = LiveObject & TrackMeta;
+type TrackRecord = {
+  id: string;
+  kind: TrackKind;
+  label: string;
+  box: TrackBox;
+  confidence: number;
+  startedAt: number;
+  lastSeenAt: number;
+  missedFrames: number;
+  velocity: number;
+  movement: "STATIONARY" | "MOVING";
+  payload: unknown;
+};
+type TrackCandidate<T> = {
+  label: string;
+  box: TrackBox;
+  confidence: number;
+  value: T;
 };
 
 type DetectedEntity = {
@@ -96,35 +130,178 @@ const HAND_CONNECTIONS: Array<[number, number]> = [
 
 function buildDetectedEntities(
   faces: OverlayFace[],
-  hands: LiveHand[],
-  objects: LiveObject[],
+  hands: TrackedHand[],
+  objects: TrackedObject[],
 ): DetectedEntity[] {
   return [
     ...faces.map((face, index) => ({
-      id: `face-${index}`,
+      id: face.trackId || `face-${index}`,
       category: "FACE" as const,
       label: face.match
-        ? `${face.match.profileName} · ${face.similarity.toFixed(1)}% VISUAL SIMILARITY`
-        : "Unmatched face",
+        ? `${face.trackId} · ${face.match.profileName} · ${face.similarity.toFixed(1)}% · ${((performance.now() - face.startedAt) / 1000).toFixed(1)}s · ${face.movement}`
+        : `${face.trackId} · Unmatched face · ${((performance.now() - face.startedAt) / 1000).toFixed(1)}s · ${face.movement}`,
       confidence: face.match ? face.similarity : face.detectionScore * 100,
     })),
     ...hands.map((hand, index) => ({
-      id: `hand-${index}`,
+      id: hand.trackId || `hand-${index}`,
       category: "HAND" as const,
-      label: `${hand.handedness} Hand · 21 joints · ${hand.gesture}`,
+      label: `${hand.trackId} · ${hand.handedness} Hand · 21 joints · ${hand.gesture} · ${((performance.now() - hand.startedAt) / 1000).toFixed(1)}s · ${hand.movement}`,
       confidence: hand.confidence * 100,
     })),
     ...objects.map((object, index) => ({
-      id: `object-${index}`,
+      id: object.trackId || `object-${index}`,
       category: VEHICLE_CLASSES.has(object.className)
         ? "VEHICLE" as const
         : DEVICE_CLASSES.has(object.className)
           ? "DEVICE" as const
           : "OBJECT" as const,
-      label: object.className,
+      label: `${object.trackId} · ${object.className} · ${((performance.now() - object.startedAt) / 1000).toFixed(1)}s · ${object.movement}`,
       confidence: object.score * 100,
     })),
   ];
+}
+
+function intersectionOverUnion(a: TrackBox, b: TrackBox) {
+  const left = Math.max(a.x, b.x);
+  const top = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  const intersection = Math.max(0, right - left) * Math.max(0, bottom - top);
+  const union = a.width * a.height + b.width * b.height - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+
+function smoothTrackBox(previous: TrackBox, next: TrackBox, frameWidth: number, alpha: number) {
+  const previousX = previous.x + previous.width / 2;
+  const previousY = previous.y + previous.height / 2;
+  const nextX = next.x + next.width / 2;
+  const nextY = next.y + next.height / 2;
+  if (Math.hypot(nextX - previousX, nextY - previousY) > frameWidth * 0.15) return next;
+  const blend = (from: number, to: number) => from + (to - from) * alpha;
+  return {
+    x: blend(previous.x, next.x),
+    y: blend(previous.y, next.y),
+    width: blend(previous.width, next.width),
+    height: blend(previous.height, next.height),
+  };
+}
+
+function suppressObjectDuplicates(objects: LiveObject[]) {
+  const ordered = [...objects].sort((a, b) => b.score - a.score);
+  const kept: LiveObject[] = [];
+  for (const object of ordered) {
+    if (kept.some((candidate) =>
+      candidate.className === object.className
+      && intersectionOverUnion(candidate.bbox, object.bbox) > 0.5,
+    )) continue;
+    kept.push(object);
+  }
+  return kept;
+}
+
+function suppressFaceDuplicates<T extends { detection: { box: TrackBox; score: number } }>(faces: T[]) {
+  const ordered = [...faces].sort((a, b) => b.detection.score - a.detection.score);
+  const kept: T[] = [];
+  for (const face of ordered) {
+    if (kept.some((candidate) =>
+      intersectionOverUnion(candidate.detection.box, face.detection.box) > 0.5,
+    )) continue;
+    kept.push(face);
+  }
+  return kept;
+}
+
+function updateTracks<T>(
+  records: Map<string, TrackRecord>,
+  kind: TrackKind,
+  candidates: TrackCandidate<T>[],
+  now: number,
+  frameWidth: number,
+  allocateId: () => string,
+  createPayload: (candidate: TrackCandidate<T>, previous: T | undefined, box: TrackBox) => T,
+  thresholds = { spawn: 0, keep: 0 },
+) {
+  const gracePeriodMs = 650;
+  const ownRecords = [...records.values()].filter((record) => record.kind === kind);
+  ownRecords.forEach((record) => {
+    record.missedFrames += 1;
+    if (now - record.lastSeenAt > gracePeriodMs || record.missedFrames > 5) records.delete(record.id);
+  });
+  const matched = new Set<string>();
+  const output: Array<{ value: T; meta: TrackMeta }> = [];
+  for (const candidate of candidates) {
+    if (candidate.confidence < thresholds.keep) continue;
+    let best: TrackRecord | undefined;
+    let bestScore = -Infinity;
+    for (const record of records.values()) {
+      if (record.kind !== kind || matched.has(record.id) || record.label !== candidate.label) continue;
+      const aX = record.box.x + record.box.width / 2;
+      const aY = record.box.y + record.box.height / 2;
+      const bX = candidate.box.x + candidate.box.width / 2;
+      const bY = candidate.box.y + candidate.box.height / 2;
+      const distance = Math.hypot(aX - bX, aY - bY);
+      const limit = Math.max(record.box.width, record.box.height, candidate.box.width, candidate.box.height);
+      const iou = intersectionOverUnion(record.box, candidate.box);
+      if (iou < 0.05 && distance > Math.max(limit * 0.8, frameWidth * 0.3)) continue;
+      const score = iou + Math.max(0, 1 - distance / Math.max(limit, 1)) * 0.5;
+      if (score > bestScore) {
+        best = record;
+        bestScore = score;
+      }
+    }
+
+    if (!best && candidate.confidence < thresholds.spawn) continue;
+    const previousBox = best?.box;
+    const box = previousBox
+      ? smoothTrackBox(previousBox, candidate.box, frameWidth, 0.55)
+      : candidate.box;
+    const priorPayload = best?.payload as T | undefined;
+    const value = createPayload(candidate, priorPayload, box);
+    const id = best?.id ?? allocateId();
+    const startedAt = best?.startedAt ?? now;
+    const delta = previousBox
+      ? Math.hypot(
+        candidate.box.x + candidate.box.width / 2 - (previousBox.x + previousBox.width / 2),
+        candidate.box.y + candidate.box.height / 2 - (previousBox.y + previousBox.height / 2),
+      )
+      : 0;
+    const elapsed = best ? Math.max((now - best.lastSeenAt) / 1000, 0.001) : 1;
+    const velocity = delta / elapsed;
+    const movement = delta > frameWidth * 0.018 ? "MOVING" : "STATIONARY";
+    const record: TrackRecord = {
+      id,
+      kind,
+      label: candidate.label,
+      box,
+      confidence: candidate.confidence,
+      startedAt,
+      lastSeenAt: now,
+      missedFrames: 0,
+      velocity,
+      movement,
+      payload: value,
+    };
+    records.set(id, record);
+    matched.add(id);
+    output.push({
+      value,
+      meta: { trackId: id, startedAt, movement, velocity },
+    });
+  }
+
+  for (const record of records.values()) {
+    if (record.kind !== kind || matched.has(record.id) || now - record.lastSeenAt > gracePeriodMs) continue;
+    output.push({
+      value: record.payload as T,
+      meta: {
+        trackId: record.id,
+        startedAt: record.startedAt,
+        movement: record.movement,
+        velocity: record.velocity,
+      },
+    });
+  }
+  return output;
 }
 
 const mono = "font-mono text-[10px] uppercase tracking-[0.08em]";
@@ -137,7 +314,6 @@ const CAMERA_AR: Record<string, string> = {
   "DRAG & DROP OR MULTI-UPLOAD": "اسحب وأفلت أو ارفع صورًا متعددة",
   "OPT-IN CONSENT VERIFIED": "تم التحقق من الموافقة الاختيارية",
   "SIMILARITY THRESHOLD": "حد التشابه",
-  "SHOW 68 FACIAL LANDMARKS": "إظهار 68 علامة وجه",
   "SHOW BOUNDING BRACKETS & HUD": "إظهار الإطار والواجهة",
   "SHOW HAND & FINGER SKELETON (21-PT)": "إظهار هيكل اليد والأصابع (21 نقطة)",
   "SHOW OBJECT & VEHICLE DETECTION (80-CLASS)": "إظهار اكتشاف الأجسام والمركبات (80 فئة)",
@@ -196,6 +372,59 @@ function getFrameDimensions(source: VisionInput) {
   return { width: source.width, height: source.height };
 }
 
+function syncOverlayCanvasGeometry(
+  stage: HTMLDivElement,
+  source: VisionInput,
+  canvas: HTMLCanvasElement,
+) {
+  const { width, height } = getFrameDimensions(source);
+  const stageRect = stage.getBoundingClientRect();
+  const sourceRect = source.getBoundingClientRect();
+  const renderedWidth = sourceRect.width || stage.clientWidth;
+  const renderedHeight = sourceRect.height || stage.clientHeight;
+  if (width <= 0 || height <= 0 || renderedWidth <= 0 || renderedHeight <= 0) return;
+
+  const fit = getComputedStyle(source).objectFit;
+  let scaleX = renderedWidth / width;
+  let scaleY = renderedHeight / height;
+  if (fit !== "fill") {
+    const containScale = Math.min(scaleX, scaleY);
+    const scale = fit === "cover"
+      ? Math.max(scaleX, scaleY)
+      : fit === "none"
+        ? 1
+        : fit === "scale-down"
+          ? Math.min(1, containScale)
+          : containScale;
+    scaleX = scale;
+    scaleY = scale;
+  }
+  const contentWidth = width * scaleX;
+  const contentHeight = height * scaleY;
+  const [horizontalPosition = "50%", verticalPosition = "50%"] = getComputedStyle(source).objectPosition.split(" ");
+  const positionOffset = (remaining: number, position: string) => {
+    if (position === "left" || position === "top") return 0;
+    if (position === "right" || position === "bottom") return remaining;
+    if (position === "center") return remaining / 2;
+    if (position.endsWith("%")) return remaining * Number.parseFloat(position) / 100;
+    if (position.endsWith("px")) return Number.parseFloat(position);
+    return remaining / 2;
+  };
+  const offsetX = sourceRect.left - stageRect.left - stage.clientLeft
+    + positionOffset(renderedWidth - contentWidth, horizontalPosition);
+  const offsetY = sourceRect.top - stageRect.top - stage.clientTop
+    + positionOffset(renderedHeight - contentHeight, verticalPosition);
+
+  canvas.style.left = `${offsetX}px`;
+  canvas.style.top = `${offsetY}px`;
+  canvas.style.width = `${contentWidth}px`;
+  canvas.style.height = `${contentHeight}px`;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+}
+
 function isFrameReady(source: VisionInput) {
   if (source instanceof HTMLVideoElement) return source.readyState >= 2 && source.videoWidth > 0 && source.videoHeight > 0;
   const { width, height } = getFrameDimensions(source);
@@ -212,54 +441,6 @@ function detectDeviceTier(): "mobile" | "desktop" {
   const hasWebgl = !!webgl;
   webgl?.getExtension("WEBGL_lose_context")?.loseContext();
   return mobileUserAgent || touchTablet || cores <= 4 || !hasWebgl ? "mobile" : "desktop";
-}
-
-function drawBiometricMesh(
-  ctx: CanvasRenderingContext2D,
-  points: Array<{ x: number; y: number }>,
-  mirror: boolean,
-  width: number,
-) {
-  const contours = [
-    { start: 0, end: 16, closed: false },
-    { start: 17, end: 21, closed: false },
-    { start: 22, end: 26, closed: false },
-    { start: 27, end: 30, closed: false },
-    { start: 31, end: 35, closed: false },
-    { start: 36, end: 41, closed: true },
-    { start: 42, end: 47, closed: true },
-    { start: 48, end: 59, closed: true },
-    { start: 60, end: 67, closed: true },
-  ];
-  const pointAt = (index: number) => {
-    const point = points[index];
-    return point ? { x: mirror ? width - point.x : point.x, y: point.y } : null;
-  };
-
-  ctx.save();
-  ctx.lineWidth = 1.25;
-  ctx.strokeStyle = "rgba(16,185,129,0.68)";
-  ctx.fillStyle = "rgba(16,185,129,0.72)";
-  contours.forEach(({ start, end, closed }) => {
-    const first = pointAt(start);
-    if (!first) return;
-    ctx.beginPath();
-    ctx.moveTo(first.x, first.y);
-    for (let index = start + 1; index <= end; index += 1) {
-      const point = pointAt(index);
-      if (point) ctx.lineTo(point.x, point.y);
-    }
-    if (closed) ctx.closePath();
-    ctx.stroke();
-  });
-  points.forEach((point, index) => {
-    const projectedX = mirror ? width - point.x : point.x;
-    ctx.fillStyle = index >= 36 && index <= 47 ? "#F5B727" : "#10B981";
-    ctx.beginPath();
-    ctx.arc(projectedX, point.y, 1.7, 0, Math.PI * 2);
-    ctx.fill();
-  });
-  ctx.restore();
 }
 
 function drawTacticalBox(
@@ -423,8 +604,10 @@ export function CameraDetection() {
   const objectBusyRef = useRef(false);
   const tensorflowBusyRef = useRef(false);
   const overlayFacesRef = useRef<OverlayFace[]>([]);
-  const renderedHandsRef = useRef<LiveHand[]>([]);
-  const renderedObjectsRef = useRef<LiveObject[]>([]);
+  const renderedHandsRef = useRef<TrackedHand[]>([]);
+  const renderedObjectsRef = useRef<TrackedObject[]>([]);
+  const trackingRef = useRef(new Map<string, TrackRecord>());
+  const trackSequenceRef = useRef(0);
   const emaRef = useRef<number[]>([]);
   const matchCacheRef = useRef<Array<MatchResult | null>>([]);
   const previousFaceBoxesRef = useRef<Array<{ x: number; y: number; width: number; height: number }>>([]);
@@ -460,7 +643,6 @@ export function CameraDetection() {
   const [selectedProfile, setSelectedProfile] = useState("");
   const [filter, setFilter] = useState("");
   const [threshold, setThreshold] = useState(75);
-  const [showLandmarks, setShowLandmarks] = useState(true);
   const [showHud, setShowHud] = useState(true);
   const [showHands, setShowHands] = useState(true);
   const [showObjects, setShowObjects] = useState(true);
@@ -482,15 +664,19 @@ export function CameraDetection() {
   const [engineReady, setEngineReady] = useState(false);
   const [fps, setFps] = useState(0);
   const [latency, setLatency] = useState(0);
+  const [inferenceTimes, setInferenceTimes] = useState<{ face: number | null; hands: number | null; objects: number | null }>({
+    face: null,
+    hands: null,
+    objects: null,
+  });
   const [faceCount, setFaceCount] = useState(0);
-  const [hands, setHands] = useState<LiveHand[]>([]);
-  const [objects, setObjects] = useState<LiveObject[]>([]);
+  const [hands, setHands] = useState<TrackedHand[]>([]);
+  const [objects, setObjects] = useState<TrackedObject[]>([]);
   const [entities, setEntities] = useState<DetectedEntity[]>([]);
   const [objectCount, setObjectCount] = useState(0);
   const [handCount, setHandCount] = useState(0);
   const [engineStatus, setEngineStatus] = useState(getVisionEngineStatus());
   const [tensorCount, setTensorCount] = useState(0);
-  const [landmarkCount, setLandmarkCount] = useState(0);
   const [peak, setPeak] = useState(0);
   const [inferenceError, setInferenceError] = useState("");
   const [canvasDrawCount, setCanvasDrawCount] = useState(0);
@@ -530,6 +716,39 @@ export function CameraDetection() {
       window.removeEventListener("resize", updateViewport);
     };
   }, []);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    const canvas = canvasRef.current;
+    if (!stage || !canvas) return;
+
+    const syncVideoCanvasGeometry = () => {
+      const source = activeSourceRef.current
+        ?? (cameraSource === "local" ? videoRef.current : imageRef.current);
+      if (!source) return;
+      syncOverlayCanvasGeometry(stage, source, canvas);
+    };
+
+    syncVideoCanvasGeometry();
+    const observer = new ResizeObserver(syncVideoCanvasGeometry);
+    observer.observe(stage);
+    const source = activeSourceRef.current
+      ?? (cameraSource === "local" ? videoRef.current : imageRef.current);
+    if (source) {
+      observer.observe(source);
+      source.addEventListener("loadedmetadata", syncVideoCanvasGeometry);
+      source.addEventListener("resize", syncVideoCanvasGeometry);
+      source.addEventListener("load", syncVideoCanvasGeometry);
+    }
+    window.addEventListener("resize", syncVideoCanvasGeometry);
+    return () => {
+      observer.disconnect();
+      source?.removeEventListener("loadedmetadata", syncVideoCanvasGeometry);
+      source?.removeEventListener("resize", syncVideoCanvasGeometry);
+      source?.removeEventListener("load", syncVideoCanvasGeometry);
+      window.removeEventListener("resize", syncVideoCanvasGeometry);
+    };
+  }, [running, sourceReady, cameraSource]);
 
   useEffect(() => {
     let cancelled = false;
@@ -748,6 +967,8 @@ export function CameraDetection() {
     overlayFacesRef.current = [];
     renderedHandsRef.current = [];
     renderedObjectsRef.current = [];
+    trackingRef.current.clear();
+    trackSequenceRef.current = 0;
     matchCacheRef.current = [];
     pendingIdentityRef.current = null;
     previousFaceBoxesRef.current = [];
@@ -767,8 +988,8 @@ export function CameraDetection() {
       videoRef.current.srcObject = null;
     }
     setFaceCount(0);
-    setLandmarkCount(0);
     setFps(0);
+    setInferenceTimes({ face: null, hands: null, objects: null });
     fpsRef.current = 0;
     latencyRef.current = 0;
     lastLiveCropAtRef.current = 0;
@@ -992,25 +1213,7 @@ export function CameraDetection() {
     const inferenceWidth = lowPower ? 256 : 384;
 
     const syncCanvasGeometry = () => {
-      const { width, height } = getFrameDimensions(source);
-      if (width <= 0 || height <= 0) return;
-      const stageWidth = stage.clientWidth;
-      const stageHeight = stage.clientHeight;
-      if (!stageWidth || !stageHeight) return;
-      const objectFit = window.getComputedStyle(source).objectFit;
-      const scale = objectFit === "cover"
-        ? Math.max(stageWidth / width, stageHeight / height)
-        : Math.min(stageWidth / width, stageHeight / height);
-      const renderedWidth = width * scale;
-      const renderedHeight = height * scale;
-      canvas.style.left = `${(stageWidth - renderedWidth) / 2}px`;
-      canvas.style.top = `${(stageHeight - renderedHeight) / 2}px`;
-      canvas.style.width = `${renderedWidth}px`;
-      canvas.style.height = `${renderedHeight}px`;
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-      }
+      syncOverlayCanvasGeometry(stage, source, canvas);
     };
 
     const observer = new ResizeObserver(syncCanvasGeometry);
@@ -1094,11 +1297,12 @@ export function CameraDetection() {
         || matchCacheRef.current.length < overlayFacesRef.current.length
       );
       if (includeDescriptors) lastDescriptorAtRef.current = now;
-      void detectLiveFaces(source, includeDescriptors, inferenceWidth).then((faces) => {
+      void detectLiveFaces(source, includeDescriptors, inferenceWidth).then((detectedFaces) => {
         if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
+        const faces = suppressFaceDuplicates(detectedFaces);
         const elapsed = Math.round(performance.now() - start);
+        setInferenceTimes((current) => ({ ...current, face: elapsed }));
         setFaceCount(faces.length);
-        setLandmarkCount(faces.reduce((total, face) => total + face.landmarks.positions.length, 0));
         setInferenceError("");
 
         let highest = 0;
@@ -1114,13 +1318,13 @@ export function CameraDetection() {
           return Math.hypot(previousCenter.x - nextCenter.x, previousCenter.y - nextCenter.y)
             <= Math.max(previous.width, previous.height) * 1.5;
         });
-        if (!stillNearby) {
+        if (faces.length > 0 && !stillNearby) {
           activeMatchRef.current = null;
           setActiveMatch(null);
           matchCacheRef.current = [];
           emaRef.current = [];
         }
-        overlayFacesRef.current = faces.map((face, faceIndex) => {
+        const faceCandidates: TrackCandidate<Omit<OverlayFace, "trackId" | "startedAt" | "movement" | "velocity">>[] = faces.map((face, faceIndex) => {
           let match = matchCacheRef.current[faceIndex] ?? null;
           if ("descriptor" in face) {
             match = matchDescriptor(face.descriptor);
@@ -1132,22 +1336,49 @@ export function CameraDetection() {
           emaRef.current[faceIndex] = similarity;
           highest = Math.max(highest, similarity);
           const sharpness = getSharpness(source, face.detection.box);
-          const previousFace = priorFaces[faceIndex];
-          const box = {
-            x: interpolate(previousFace?.box.x, face.detection.box.x),
-            y: interpolate(previousFace?.box.y, face.detection.box.y),
-            width: interpolate(previousFace?.box.width, face.detection.box.width),
-            height: interpolate(previousFace?.box.height, face.detection.box.height),
+          const box = face.detection.box;
+          return {
+            label: "face",
+            box,
+            confidence: face.detection.score,
+            value: {
+              box,
+              points: face.landmarks.positions.map(({ x, y }) => ({ x, y })),
+              detectionScore: face.detection.score,
+              match,
+              similarity,
+              sharpness,
+            },
           };
-          const points = face.landmarks.positions.map((point, pointIndex) => {
-            const previousPoint = previousFace?.points[pointIndex];
-            return {
-              x: interpolate(previousPoint?.x, point.x),
-              y: interpolate(previousPoint?.y, point.y),
-            };
-          });
-          return { box, points, detectionScore: face.detection.score, match, similarity, sharpness };
         });
+        const trackedFaces = updateTracks(
+          trackingRef.current,
+          "FACE",
+          faceCandidates,
+          now,
+          getFrameDimensions(source).width,
+          () => `TRK-${String(++trackSequenceRef.current).padStart(2, "0")}`,
+          (candidate, previous, box) => {
+            const jumped = previous && Math.hypot(
+              candidate.box.x + candidate.box.width / 2 - (previous.box.x + previous.box.width / 2),
+              candidate.box.y + candidate.box.height / 2 - (previous.box.y + previous.box.height / 2),
+            ) > getFrameDimensions(source).width * 0.15;
+            const points = candidate.value.points.map((point, index) => {
+              const prior = previous?.points[index];
+              return !prior || jumped
+                ? point
+                : {
+                  x: prior.x + (point.x - prior.x) * 0.65,
+                  y: prior.y + (point.y - prior.y) * 0.65,
+                };
+            });
+            return { ...candidate.value, box, points };
+          },
+        );
+        overlayFacesRef.current = trackedFaces.map(({ value, meta }) => ({
+          ...value,
+          ...meta,
+        }));
         matchCacheRef.current = matchCacheRef.current.slice(0, faces.length);
         emaRef.current = emaRef.current.slice(0, faces.length);
         previousFaceBoxesRef.current = overlayFacesRef.current.map(({ box }) => box);
@@ -1243,20 +1474,62 @@ export function CameraDetection() {
       const start = performance.now();
       void detectLiveHands(source, now, inferenceWidth).then((nextHands) => {
         if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
-        recordInference(Math.round(performance.now() - start), { hands: nextHands.length });
-        renderedHandsRef.current = nextHands.map((hand, handIndex) => ({
-          ...hand,
-          landmarks: hand.landmarks.map((point, pointIndex) => {
-            const previousPoint = renderedHandsRef.current[handIndex]?.landmarks[pointIndex];
+        const elapsed = Math.round(performance.now() - start);
+        setInferenceTimes((current) => ({ ...current, hands: elapsed }));
+        recordInference(elapsed, { hands: nextHands.length });
+        const { width, height } = getFrameDimensions(source);
+        const handCandidates = nextHands.map((hand) => {
+          const xs = hand.landmarks.map((point) => point.x * width);
+          const ys = hand.landmarks.map((point) => point.y * height);
+          const minX = Math.min(...xs);
+          const minY = Math.min(...ys);
+          const maxX = Math.max(...xs);
+          const maxY = Math.max(...ys);
+          return {
+            label: hand.handedness,
+            box: { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+            confidence: hand.confidence,
+            value: hand,
+          };
+        });
+        renderedHandsRef.current = updateTracks(
+          trackingRef.current,
+          "HAND",
+          handCandidates,
+          now,
+          width,
+          () => `TRK-${String(++trackSequenceRef.current).padStart(2, "0")}`,
+          (candidate, previous, box) => {
+            const previousXs = previous?.landmarks.map((point) => point.x * width) ?? [];
+            const previousYs = previous?.landmarks.map((point) => point.y * height) ?? [];
+            const previousCenterX = previousXs.length
+              ? (Math.min(...previousXs) + Math.max(...previousXs)) / 2
+              : candidate.box.x + candidate.box.width / 2;
+            const previousCenterY = previousYs.length
+              ? (Math.min(...previousYs) + Math.max(...previousYs)) / 2
+              : candidate.box.y + candidate.box.height / 2;
+            const jumped = previous && Math.hypot(
+              candidate.box.x + candidate.box.width / 2 - previousCenterX,
+              candidate.box.y + candidate.box.height / 2 - previousCenterY,
+            ) > width * 0.15;
             return {
-              x: interpolate(previousPoint?.x, point.x),
-              y: interpolate(previousPoint?.y, point.y),
-              z: interpolate(previousPoint?.z, point.z),
+              ...candidate.value,
+              landmarks: candidate.value.landmarks.map((point, pointIndex) => {
+                const prior = previous?.landmarks[pointIndex];
+                return !prior || jumped
+                  ? point
+                  : {
+                    ...point,
+                    x: prior.x + (point.x - prior.x) * 0.65,
+                    y: prior.y + (point.y - prior.y) * 0.65,
+                    z: prior.z + (point.z - prior.z) * 0.65,
+                  };
+              }),
             };
-          }),
-        }));
+          },
+        ).map(({ value, meta }) => ({ ...value, ...meta }));
         setHands(renderedHandsRef.current);
-        setHandCount(nextHands.length);
+        setHandCount(renderedHandsRef.current.length);
         nextHands.forEach((hand) => logSighting("HAND", `${hand.handedness} hand · ${hand.gesture}`, hand.confidence * 100));
         setEntities(buildDetectedEntities(overlayFacesRef.current, renderedHandsRef.current, renderedObjectsRef.current));
       }).catch((caught) => {
@@ -1277,29 +1550,37 @@ export function CameraDetection() {
       const start = performance.now();
       void detectLiveObjects(source, inferenceWidth).then((nextObjects) => {
         if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
-        const vehicles = nextObjects.filter((object) => VEHICLE_CLASSES.has(object.className));
-        const devices = nextObjects.filter((object) => DEVICE_CLASSES.has(object.className));
-        const otherObjects = nextObjects.filter((object) => !VEHICLE_CLASSES.has(object.className) && !DEVICE_CLASSES.has(object.className));
-        recordInference(Math.round(performance.now() - start), {
+        const deduplicatedObjects = suppressObjectDuplicates(nextObjects);
+        const elapsed = Math.round(performance.now() - start);
+        setInferenceTimes((current) => ({ ...current, objects: elapsed }));
+        const vehicles = deduplicatedObjects.filter((object) => VEHICLE_CLASSES.has(object.className));
+        const devices = deduplicatedObjects.filter((object) => DEVICE_CLASSES.has(object.className));
+        const otherObjects = deduplicatedObjects.filter((object) => !VEHICLE_CLASSES.has(object.className) && !DEVICE_CLASSES.has(object.className));
+        recordInference(elapsed, {
           vehicles: vehicles.length,
           devices: devices.length,
           otherObjects: otherObjects.length,
         });
-        renderedObjectsRef.current = nextObjects.map((object, objectIndex) => {
-          const previous = renderedObjectsRef.current[objectIndex];
-          return {
-            ...object,
-            bbox: {
-              x: interpolate(previous?.bbox.x, object.bbox.x),
-              y: interpolate(previous?.bbox.y, object.bbox.y),
-              width: interpolate(previous?.bbox.width, object.bbox.width),
-              height: interpolate(previous?.bbox.height, object.bbox.height),
-            },
-          };
-        });
+        const { width } = getFrameDimensions(source);
+        const objectCandidates = deduplicatedObjects.map((object) => ({
+          label: object.className,
+          box: object.bbox,
+          confidence: object.score,
+          value: object,
+        }));
+        renderedObjectsRef.current = updateTracks(
+          trackingRef.current,
+          "OBJECT",
+          objectCandidates,
+          now,
+          width,
+          () => `TRK-${String(++trackSequenceRef.current).padStart(2, "0")}`,
+          (candidate, _previous, bbox) => ({ ...candidate.value, bbox }),
+          { spawn: 0.58, keep: 0.42 },
+        ).map(({ value, meta }) => ({ ...value, ...meta }));
         setObjects(renderedObjectsRef.current);
-        setObjectCount(nextObjects.length);
-        nextObjects.forEach((object) => {
+        setObjectCount(renderedObjectsRef.current.length);
+        deduplicatedObjects.forEach((object) => {
           const category = VEHICLE_CLASSES.has(object.className) ? "VEHICLE"
             : DEVICE_CLASSES.has(object.className) ? "DEVICE" : "OBJECT";
           logSighting(category, object.className, object.score * 100);
@@ -1331,11 +1612,30 @@ export function CameraDetection() {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        overlayFacesRef.current.forEach(({ box, points, detectionScore, match, similarity, sharpness }) => {
+        overlayFacesRef.current.forEach(({ box, points, detectionScore, match, similarity, sharpness, trackId, startedAt, movement, velocity }) => {
           const x = mirror ? canvas.width - box.x - box.width : box.x;
           const y = box.y;
           const w = box.width;
           const h = box.height;
+          const centerX = box.x + box.width / 2;
+          const centerY = box.y + box.height / 2;
+          const person = renderedObjectsRef.current.find((object) =>
+            object.className === "person"
+            && centerX >= object.bbox.x
+            && centerX <= object.bbox.x + object.bbox.width
+            && centerY >= object.bbox.y
+            && centerY <= object.bbox.y + object.bbox.height * 0.55,
+          );
+          const nearbyHands = person
+            ? renderedHandsRef.current.filter((hand) => {
+              const handX = hand.landmarks.reduce((sum, point) => sum + point.x, 0) / hand.landmarks.length * canvas.width;
+              const handY = hand.landmarks.reduce((sum, point) => sum + point.y, 0) / hand.landmarks.length * canvas.height;
+              return handX >= person.bbox.x - person.bbox.width * 0.15
+                && handX <= person.bbox.x + person.bbox.width * 1.15
+                && handY >= person.bbox.y - person.bbox.height * 0.15
+                && handY <= person.bbox.y + person.bbox.height * 1.15;
+            })
+            : [];
           const locked = !!match && similarity >= threshold;
           const accent = locked ? "#F5B727" : "#10B981";
           if (showHud) {
@@ -1375,7 +1675,25 @@ export function CameraDetection() {
             ctx.restore();
           }
 
-          if (showLandmarks) drawBiometricMesh(ctx, points, mirror, canvas.width);
+          if (showHud) {
+            const dwell = ((now - startedAt) / 1000).toFixed(1);
+            const associations = [
+              person ? `BODY ${person.trackId}` : "",
+              ...nearbyHands.map((hand) => `${hand.handedness.toUpperCase()} ${hand.trackId}`),
+            ].filter(Boolean).join(" · ");
+            const telemetry = `${trackId} · ${dwell}s · ${movement} ${Math.round(velocity)}px/s · MATCH ${similarity.toFixed(1)}%${associations ? ` · ${associations}` : ""}`;
+            ctx.save();
+            ctx.font = "600 9px JetBrains Mono, monospace";
+            const tagWidth = Math.min(canvas.width - 8, ctx.measureText(telemetry).width + 10);
+            const tagX = Math.max(4, Math.min(x, canvas.width - tagWidth - 4));
+            const tagY = Math.max(2, Math.min(canvas.height - 16, y + h + 4));
+            ctx.fillStyle = "rgba(13,13,13,0.92)";
+            ctx.fillRect(tagX, tagY, tagWidth, 14);
+            ctx.fillStyle = accent;
+            ctx.fillText(telemetry, tagX + 5, tagY + 10, tagWidth - 8);
+            ctx.restore();
+          }
+
         });
 
         if (showHands) {
@@ -1414,7 +1732,8 @@ export function CameraDetection() {
                 ctx.strokeRect(Math.max(2, wrist.x - 75), Math.max(2, wrist.y - 28), 150, 18);
                 ctx.font = "600 9px JetBrains Mono, monospace";
                 ctx.fillStyle = "#38BDF8";
-                ctx.fillText(`${hand.handedness.toUpperCase()} HAND · 21 JOINTS · ${hand.gesture}`, Math.max(6, wrist.x - 70), Math.max(14, wrist.y - 16), 140);
+                const dwell = ((now - hand.startedAt) / 1000).toFixed(1);
+                ctx.fillText(`${hand.trackId} · ${hand.handedness.toUpperCase()} · ${hand.gesture} · ${dwell}s · ${hand.movement}`, Math.max(6, wrist.x - 70), Math.max(14, wrist.y - 16), 140);
               }
             }
             ctx.restore();
@@ -1426,7 +1745,8 @@ export function CameraDetection() {
               ? "VEHICLE"
               : DEVICE_CLASSES.has(object.className) ? "DEVICE" : "OBJECT";
             const color = category === "VEHICLE" ? "#F97316" : category === "DEVICE" ? "#A855F7" : "#14B8A6";
-            const label = `[${category} · ${object.className.toUpperCase()} ${(object.score * 100).toFixed(0)}%]`;
+            const dwell = ((now - object.startedAt) / 1000).toFixed(1);
+            const label = `[${object.trackId} · ${category} · ${object.className.toUpperCase()} ${(object.score * 100).toFixed(0)}% · ${dwell}s · ${object.movement}]`;
             drawTacticalBox(ctx, object.bbox, color, label, canvas.width, mirror);
           });
         }
@@ -1457,7 +1777,7 @@ export function CameraDetection() {
       window.clearInterval(objectTimer);
       persistPendingMetrics(performance.now(), latencyRef.current);
     };
-  }, [running, sourceReady, engineStatus.faceReady, engineStatus.handReady, engineStatus.objectReady, cameraSource, lang, mirror, performanceMode, deviceTier, showHud, showLandmarks, showHands, showObjects, threshold, logSighting, recordSessionInference, touchMobile, updateCamera, updateRuntime]);
+  }, [running, sourceReady, engineStatus.faceReady, engineStatus.handReady, engineStatus.objectReady, cameraSource, lang, mirror, performanceMode, deviceTier, showHud, showHands, showObjects, threshold, logSighting, recordSessionInference, touchMobile, updateCamera, updateRuntime]);
 
   const addFiles = useCallback(async (files: FileList | File[]) => {
     if (!consent) {
@@ -1623,7 +1943,7 @@ export function CameraDetection() {
     : touchMobile ? "640x480" : captureResolution;
 
   return (
-    <div className="fixed inset-x-0 top-16 bottom-0 z-30 grid min-w-0 max-w-full grid-cols-1 grid-rows-[auto_auto_auto] items-start overflow-x-hidden overflow-y-auto bg-[#121212] text-foreground lg:grid-rows-1 lg:grid-cols-[minmax(220px,260px)_minmax(0,1fr)_minmax(240px,300px)] lg:items-stretch lg:overflow-hidden">
+    <div className="fixed inset-x-0 top-14 bottom-0 z-30 grid min-w-0 max-w-full grid-cols-1 grid-rows-[auto_auto_auto] items-start overflow-x-hidden overflow-y-auto bg-[#121212] text-foreground lg:top-16 lg:grid-rows-1 lg:grid-cols-[minmax(220px,260px)_minmax(0,1fr)_minmax(240px,300px)] lg:items-stretch lg:overflow-hidden">
       <aside className="order-3 hidden min-h-0 min-w-0 flex-col border-e border-[#2A2A2A] bg-[#141414] lg:order-1 lg:flex">
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#2A2A2A] px-3">
           <div>
@@ -1712,7 +2032,6 @@ export function CameraDetection() {
           </div>
           <input aria-label="Similarity threshold" type="range" min={50} max={95} value={threshold} onChange={(event) => setThreshold(Number(event.target.value))} className="h-1 w-full accent-[#F5B727]" />
           {([
-            ["SHOW 68 FACIAL LANDMARKS", showLandmarks, setShowLandmarks],
             ["SHOW BOUNDING BRACKETS & HUD", showHud, setShowHud],
             ["SHOW HAND & FINGER SKELETON (21-PT)", showHands, setShowHands],
             ["SHOW OBJECT & VEHICLE DETECTION (80-CLASS)", showObjects, setShowObjects],
@@ -1836,14 +2155,19 @@ export function CameraDetection() {
                 </button>
               )}
               {running && (
-                <div className="pointer-events-none absolute bottom-5 left-5 z-40 border border-[#10B981]/50 bg-[#0D0D0D]/90 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[#10B981]">
-                  LIVE FPS · {fps} · INFERENCE {latency} ms · {landmarkCount} LANDMARKS
+                <div className="pointer-events-none absolute inset-x-2 bottom-2 z-40 max-w-[calc(100%-1rem)] border border-[#10B981]/50 bg-[#0D0D0D]/90 px-2.5 py-1.5 font-mono text-[10px] uppercase leading-4 tracking-[0.04em] text-[#10B981] sm:inset-x-auto sm:bottom-5 sm:left-5 sm:max-w-[calc(100%-2.5rem)]">
+                  <div>LIVE FPS · {fps}</div>
+                  <div className="flex flex-wrap gap-x-2">
+                    <span>FACE {inferenceTimes.face ?? "n/a"} ms</span>
+                    <span>HANDS {inferenceTimes.hands ?? "n/a"} ms</span>
+                    <span>OBJECTS {inferenceTimes.objects ?? "n/a"} ms</span>
+                  </div>
                 </div>
               )}
             </div>
           </div>
 
-        <div className="grid min-h-14 shrink-0 grid-cols-4 border-t border-[#2A2A2A] bg-[#141414] lg:grid-cols-8">
+        <div className="grid min-h-14 shrink-0 grid-cols-2 border-t border-[#2A2A2A] bg-[#141414] sm:grid-cols-4 lg:grid-cols-8">
           {[
             ["RENDER FPS", `${fps} FPS`],
             ["LATENCY", `${latency} ms`],
@@ -2014,7 +2338,6 @@ export function CameraDetection() {
             </div>
             <input aria-label="Similarity threshold" type="range" min={50} max={95} value={threshold} onChange={(event) => setThreshold(Number(event.target.value))} className="h-2 w-full accent-[#F5B727]" />
             {([
-              ["SHOW 68 FACIAL LANDMARKS", showLandmarks, setShowLandmarks],
               ["SHOW BOUNDING BRACKETS & HUD", showHud, setShowHud],
               ["SHOW HAND & FINGER SKELETON (21-PT)", showHands, setShowHands],
               ["SHOW OBJECT & VEHICLE DETECTION (80-CLASS)", showObjects, setShowObjects],

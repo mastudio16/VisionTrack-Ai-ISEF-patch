@@ -449,10 +449,34 @@ export async function initializeVisionEngine(
         const cocoSsd = await loadCocoSsd();
         const loadedModel = await withTimeout(
           "COCO-SSD lite_mobilenet_v2",
-          () => cocoSsd.load({ base: "lite_mobilenet_v2" }),
+          async () => {
+            try {
+              return await withTimeout(
+                "Local COCO-SSD model",
+                () => cocoSsd.load({
+                  base: "lite_mobilenet_v2",
+                  modelUrl: `${import.meta.env.BASE_URL}models/coco-ssd/model.json`,
+                }),
+                30_000,
+              );
+            } catch (localError) {
+              try {
+                return await withTimeout(
+                  "COCO-SSD CDN fallback",
+                  () => cocoSsd.load({ base: "lite_mobilenet_v2" }),
+                  30_000,
+                );
+              } catch (fallbackError) {
+                const localMessage = localError instanceof Error ? localError.message : String(localError);
+                const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+                throw new Error(`Local COCO-SSD load failed (${localMessage}); CDN fallback failed (${fallbackMessage})`);
+              }
+            }
+          },
+          65_000,
         );
         await warmTensorFlowOnce(runtime);
-        await runWhenIdle(() => withTimeout("COCO-SSD warm-up", () => loadedModel.detect(warmupCanvas, 8, 0.5)));
+        await runWhenIdle(() => withTimeout("COCO-SSD warm-up", () => loadedModel.detect(warmupCanvas, 8, 0.5), 30_000));
         cocoModel = loadedModel;
         visionStatus.objectReady = true;
         visionStatus.objectLoading = false;

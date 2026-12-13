@@ -18,6 +18,7 @@ import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as LiveDemoRouteImport } from './routes/live-demo'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OurDevicesRouteImport } from './routes/our-devices'
+import { Route as OverviewRouteImport } from './routes/overview'
 import { Route as RegistryRouteImport } from './routes/registry'
 import { Route as ReportRouteImport } from './routes/report'
 import { Route as SecurityRouteImport } from './routes/security'
@@ -84,6 +85,11 @@ const LoginRoute = LoginRouteImport.update({
 const OurDevicesRoute = OurDevicesRouteImport.update({
   id: '/our-devices',
   path: '/our-devices',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OverviewRoute = OverviewRouteImport.update({
+  id: '/overview',
+  path: '/overview',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RegistryRoute = RegistryRouteImport.update({
@@ -207,6 +213,7 @@ export interface FileRoutesByFullPath {
   '/live-demo': typeof LiveDemoRoute
   '/login': typeof LoginRoute
   '/our-devices': typeof OurDevicesRoute
+  '/overview': typeof OverviewRoute
   '/registry': typeof RegistryRoute
   '/report': typeof ReportRoute
   '/security': typeof SecurityRoute
@@ -239,6 +246,7 @@ export interface FileRoutesByTo {
   '/live-demo': typeof LiveDemoRoute
   '/login': typeof LoginRoute
   '/our-devices': typeof OurDevicesRoute
+  '/overview': typeof OverviewRoute
   '/registry': typeof RegistryRoute
   '/report': typeof ReportRoute
   '/security': typeof SecurityRoute
@@ -273,6 +281,7 @@ export interface FileRoutesById {
   '/live-demo': typeof LiveDemoRoute
   '/login': typeof LoginRoute
   '/our-devices': typeof OurDevicesRoute
+  '/overview': typeof OverviewRoute
   '/registry': typeof RegistryRoute
   '/report': typeof ReportRoute
   '/security': typeof SecurityRoute
@@ -308,6 +317,7 @@ export interface FileRouteTypes {
     | '/live-demo'
     | '/login'
     | '/our-devices'
+    | '/overview'
     | '/registry'
     | '/report'
     | '/security'
@@ -340,6 +350,7 @@ export interface FileRouteTypes {
     | '/live-demo'
     | '/login'
     | '/our-devices'
+    | '/overview'
     | '/registry'
     | '/report'
     | '/security'
@@ -373,6 +384,7 @@ export interface FileRouteTypes {
     | '/live-demo'
     | '/login'
     | '/our-devices'
+    | '/overview'
     | '/registry'
     | '/report'
     | '/security'
@@ -407,6 +419,7 @@ export interface RootRouteChildren {
   LiveDemoRoute: typeof LiveDemoRoute
   LoginRoute: typeof LoginRoute
   OurDevicesRoute: typeof OurDevicesRoute
+  OverviewRoute: typeof OverviewRoute
   RegistryRoute: typeof RegistryRoute
   ReportRoute: typeof ReportRoute
   SecurityRoute: typeof SecurityRoute
@@ -476,6 +489,13 @@ declare module '@tanstack/react-router' {
       path: '/our-devices'
       fullPath: '/our-devices'
       preLoaderRoute: typeof OurDevicesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/overview': {
+      id: '/overview'
+      path: '/overview'
+      fullPath: '/overview'
+      preLoaderRoute: typeof OverviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/registry': {
@@ -691,6 +711,7 @@ const rootRouteChildren: RootRouteChildren = {
   LiveDemoRoute: LiveDemoRoute,
   LoginRoute: LoginRoute,
   OurDevicesRoute: OurDevicesRoute,
+  OverviewRoute: OverviewRoute,
   RegistryRoute: RegistryRoute,
   ReportRoute: ReportRoute,
   SecurityRoute: SecurityRoute,

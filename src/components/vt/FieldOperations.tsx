@@ -153,6 +153,10 @@ async function readApi<T>(path: string, options?: RequestInit): Promise<T> {
   return payload;
 }
 
+function isAbortError(reason: unknown) {
+  return reason instanceof Error && reason.name === "AbortError";
+}
+
 async function compressFacePhoto(file: File) {
   if (file.size > 20 * 1024 * 1024) {
     throw new Error("Choose a source photo smaller than 20 MB.");
@@ -218,6 +222,8 @@ export function FieldOperations() {
   const hasLoadedCaseNotifications = useRef(false);
   const hasLoadedFaceSettings = useRef(false);
   const refreshInFlight = useRef(false);
+  const isMountedRef = useRef(false);
+  const refreshControllerRef = useRef<AbortController | null>(null);
   const notificationAudio = useRef<AudioContext | null>(null);
   const canReview = user?.role === "admin" || user?.role === "operator";
   const canManageLiveHardware = canReview
@@ -238,30 +244,36 @@ export function FieldOperations() {
   const refresh = useCallback(async () => {
     if (refreshInFlight.current) return;
     refreshInFlight.current = true;
+    const controller = new AbortController();
+    refreshControllerRef.current = controller;
     try {
       const notificationRequest = canManageLiveHardware
-        ? readApi<{ notifications: ApiCaseNotification[] }>("/api/case-notifications")
+        ? readApi<{ notifications: ApiCaseNotification[] }>("/api/case-notifications", { signal: controller.signal })
           .then((result) => {
+            if (controller.signal.aborted || !isMountedRef.current) return null;
             setCaseNotificationError("");
             return result;
           })
           .catch((reason) => {
+            if (controller.signal.aborted || !isMountedRef.current
+              || isAbortError(reason)) return null;
             setCaseNotificationError(reason instanceof Error ? reason.message : "Could not load case notifications.");
             return null;
           })
         : Promise.resolve(null);
       const [caseResult, detectionResult, nodeResult, faceBindingResult, faceRecognitionStatus, notificationResult] = await Promise.all([
-        readApi<{ cases: ApiCase[] }>("/api/cases"),
-        readApi<{ detections: ApiDetection[] }>("/api/hardware/detections"),
-        readApi<{ nodes: ApiNode[] }>("/api/hardware/nodes"),
+        readApi<{ cases: ApiCase[] }>("/api/cases", { signal: controller.signal }),
+        readApi<{ detections: ApiDetection[] }>("/api/hardware/detections", { signal: controller.signal }),
+        readApi<{ nodes: ApiNode[] }>("/api/hardware/nodes", { signal: controller.signal }),
         canManageLiveHardware
-          ? readApi<{ bindings: ApiFaceBinding[] }>("/api/hardware/face-bindings")
+          ? readApi<{ bindings: ApiFaceBinding[] }>("/api/hardware/face-bindings", { signal: controller.signal })
           : Promise.resolve({ bindings: [] as ApiFaceBinding[] }),
         canManageLiveHardware
-          ? readApi<ApiFaceStatus>("/api/face-recognition/status").catch(() => null)
+          ? readApi<ApiFaceStatus>("/api/face-recognition/status", { signal: controller.signal }).catch(() => null)
           : Promise.resolve(null),
         notificationRequest,
       ]);
+      if (controller.signal.aborted || !isMountedRef.current) return;
       if (notificationResult) {
         const newFoundReports = notificationResult.notifications.filter(
           (notification) => !seenCaseNotifications.current.has(notification.id),
@@ -332,11 +344,23 @@ export function FieldOperations() {
         : null);
       setError("");
     } catch (reason) {
+      if (controller.signal.aborted || !isMountedRef.current
+        || isAbortError(reason)) return;
       setError(reason instanceof Error ? reason.message : "Could not load live operations data.");
     } finally {
       refreshInFlight.current = false;
+      if (refreshControllerRef.current === controller) refreshControllerRef.current = null;
     }
   }, [canManageLiveHardware, t]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      refreshControllerRef.current?.abort();
+      refreshControllerRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const unlockAudio = () => {

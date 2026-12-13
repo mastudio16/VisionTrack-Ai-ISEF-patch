@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
@@ -20,12 +20,18 @@ function LoginPage() {
   const { t } = useLang();
   const { user, loading, signIn, register } = useAuth();
   const navigate = useNavigate();
+  const isMountedRef = useRef(false);
   const [mode, setMode] = useState<"login" | "register">("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => { isMountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
     if (!loading && user) void navigate({ to: "/dashboard" });
@@ -38,11 +44,12 @@ function LoginPage() {
     try {
       if (mode === "register") await register(name, email, password);
       else await signIn(email, password);
-      await navigate({ to: "/dashboard" });
+      if (isMountedRef.current) await navigate({ to: "/dashboard" });
     } catch (reason) {
+      if (!isMountedRef.current || (reason instanceof Error && reason.name === "AbortError")) return;
       setError(reason instanceof Error ? reason.message : "Could not sign in.");
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) setBusy(false);
     }
   }
 
@@ -51,17 +58,18 @@ function LoginPage() {
     setError("");
     try {
       await signIn(demoEmail, demoPassword);
-      await navigate({ to: "/dashboard" });
+      if (isMountedRef.current) await navigate({ to: "/dashboard" });
     } catch (reason) {
+      if (!isMountedRef.current || (reason instanceof Error && reason.name === "AbortError")) return;
       setError(reason instanceof Error ? reason.message : "Demo login is unavailable.");
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) setBusy(false);
     }
   }
 
   const inputClass = "w-full border border-input bg-background px-3 py-2.5 text-sm outline-none focus:border-primary";
   return (
-    <section className="mx-auto grid min-h-[calc(100dvh-4rem)] w-full max-w-5xl content-center justify-center justify-items-center gap-8 px-4 py-8 md:grid-cols-2 sm:px-6">
+    <section className="mx-auto grid min-h-[calc(100dvh-4rem)] w-full max-w-5xl content-center justify-center justify-items-center gap-8 px-4 py-8 lg:grid-cols-2 sm:px-6">
       <div className="w-full max-w-lg">
         <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-primary">VisionTrack AI · Secure access</p>
         <h1 className="mt-3 text-3xl font-bold sm:text-4xl">{t("Command access", "الدخول إلى مركز القيادة")}</h1>
@@ -105,7 +113,7 @@ function LoginPage() {
         {mode === "login" && (
           <div className="mt-6 space-y-2 border-t border-border pt-4">
             <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">{t("Demo access", "حسابات تجريبية")}</p>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2 lg:grid-cols-2">
               <button disabled={busy} onClick={() => void demoLogin("admin@visiontrackai.site", "Admin@123")} className="border border-primary/40 px-3 py-2 text-start text-xs hover:bg-primary/10">
                 <span className="block font-semibold text-foreground">{t("Admin demo", "المشرف")}</span>
                 <span className="font-mono text-[10px] text-muted-foreground">admin@visiontrackai.site</span>

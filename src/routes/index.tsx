@@ -107,12 +107,12 @@ function Hero() {
         </svg>
       </div>
 
-      <div className="relative z-10 mx-auto flex min-h-[calc(100vh-4rem)] max-w-7xl flex-col justify-center px-6 py-20">
+      <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-7xl flex-col justify-center px-4 py-12 sm:px-6 sm:py-20 lg:min-h-[calc(100vh-4rem)]">
         <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4, duration: 0.8 }} className="max-w-3xl">
           <div dir="ltr" className="mb-5 inline-block bg-det-magenta px-1.5 font-mono text-xs font-semibold leading-5 text-ink">
             ⚠ {t("Golden Hours protocol", "بروتوكول الساعات الذهبية")}
           </div>
-          <h1 className="text-6xl font-extrabold leading-[0.92] tracking-tighter sm:text-8xl lg:text-9xl">
+          <h1 className="break-words text-4xl font-extrabold leading-[0.92] tracking-tighter sm:text-6xl lg:text-8xl">
             <span className="mb-4 block text-base font-bold tracking-normal text-primary sm:text-lg">{t("VisionTrack AI — AI-assisted missing-person search", "VisionTrack AI — بحث مدعوم بالذكاء الاصطناعي عن المفقودين")}</span>
             {t("Every Minute", "كل دقيقة")}<br /><span className="hand-underline">{t("Counts.", "تُحدث فارقًا.")}</span>
           </h1>
@@ -142,7 +142,7 @@ function Problem() {
 
       <SectionHead tag={t("The problem", "المشكلة")} title={t("The search radius grows with every minute.", "كل دقيقة تمر تُوسّع دائرة البحث.")} sub={t("The first hours decide most outcomes. Manual review of hundreds of cameras simply can't keep up.", "الساعات الأولى هي التي تحسم معظم الحالات، ومراجعة تسجيلات مئات الكاميرات يدويًا لا تواكب هذا السباق.")} />
       <div className="grid gap-8 lg:grid-cols-2">
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {[
             { v: 128, s: "", l: t("cameras per district to review", "كاميرا في الحي الواحد تنتظر المراجعة") },
             { v: 3, s: "×", l: t("radius growth from 1h to 6h (walking)", "اتساع النطاق بين الساعة الأولى والسادسة (سيرًا على الأقدام)") },
@@ -156,7 +156,7 @@ function Problem() {
               </Panel>
             </Reveal>
           ))}
-          <p className="col-span-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">* {t("Illustrative figures", "أرقام توضيحية")}</p>
+          <p className="lg:col-span-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">* {t("Illustrative figures", "أرقام توضيحية")}</p>
         </div>
         <Panel title={t("Search radius over time", "تطوّر نطاق البحث مع الوقت")}>
           <SearchMap origin={{ lat: 30.0444, lng: 31.2357 }} radiusKm={Math.min(2.5, 0.3 + 0.26 * Math.sqrt(steps[i]!))} fitKm={2.5} compact />
@@ -191,7 +191,7 @@ function HowItWorks() {
         <ol>
           {steps.map((s, k) => (
             <Reveal key={k}>
-              <li className="grid gap-4 border-t border-border py-8 md:grid-cols-[120px_1fr_1.2fr] md:items-baseline">
+              <li className="grid gap-4 border-t border-border py-8 lg:grid-cols-[120px_1fr_1.2fr] lg:items-baseline">
                 <span dir="ltr" className="font-pixel text-5xl text-muted-foreground">{String(k + 1).padStart(2, "0")}</span>
                 <div>
                   <span dir="ltr" className={`mb-2 inline-block px-1.5 font-mono text-[11px] font-semibold leading-5 text-ink ${s.c}`}>{s.tag}</span>
@@ -226,23 +226,23 @@ function Gallery() {
   return (
     <section className="mx-auto max-w-7xl px-6 py-24">
       <SectionHead tag={t("Through the model's eyes", "بعين النظام")} title={t("Every person is a story.", "وراء كل شخص حكاية.")} sub={t("VisionTrack sees the street the way a detector does — then a human decides.", "يقرأ VisionTrack الشارع كما يقرؤه نموذج الرصد، ثم يبقى القرار للإنسان.")} />
-      <div className="grid gap-4 md:grid-cols-3">
-        <Reveal className="md:row-span-2">
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Reveal className="lg:row-span-2">
           <Panel className="h-full overflow-hidden">
             <video src={media.video} poster={media.crosswalk} autoPlay muted loop playsInline className="h-full w-full object-cover" aria-label="Aerial street footage" />
           </Panel>
         </Reveal>
         <Reveal delay={0.1}><Panel className="overflow-hidden"><img src={media.streetCv} alt="Street scene with object detection labels" loading="lazy" className="aspect-square w-full object-cover" /></Panel></Reveal>
         <Reveal delay={0.2}><Panel className="overflow-hidden"><img src={media.crowdCv} alt="Crowd crossing with person confidence labels" loading="lazy" className="aspect-square w-full object-cover object-top" /></Panel></Reveal>
-        <Reveal delay={0.3} className="md:col-span-2"><Panel className="overflow-hidden"><img src={media.nightCv} alt="Night sidewalk with detection boxes" loading="lazy" className="aspect-[2/1] w-full object-cover object-[50%_70%]" /></Panel></Reveal>
+        <Reveal delay={0.3} className="lg:col-span-2"><Panel className="overflow-hidden"><img src={media.nightCv} alt="Night sidewalk with detection boxes" loading="lazy" className="aspect-[2/1] w-full object-cover object-[50%_70%]" /></Panel></Reveal>
         <Reveal delay={0.35}><Panel className="overflow-hidden"><img src={media.crosswalkCv} alt="Crosswalk with person, bicycle and car detection labels" loading="lazy" className="aspect-square w-full object-cover" /></Panel></Reveal>
-        <Reveal delay={0.4} className="md:col-span-2"><Panel className="overflow-hidden"><video src={media.trafficGif} poster={media.trafficHud} autoPlay muted loop playsInline preload="metadata" aria-label="Animated traffic camera view with car, rider and person detection boxes" className="aspect-[2/1] w-full object-cover" /></Panel></Reveal>
+        <Reveal delay={0.4} className="lg:col-span-2"><Panel className="overflow-hidden"><video src={media.trafficGif} poster={media.trafficHud} autoPlay muted loop playsInline preload="metadata" aria-label="Animated traffic camera view with car, rider and person detection boxes" className="aspect-[2/1] w-full object-cover" /></Panel></Reveal>
         <Reveal delay={0.45}><Panel className="overflow-hidden"><img src={media.aerialV2x} alt="Aerial intersection with vehicle path lines and signal waves" loading="lazy" className="aspect-square w-full object-cover" /></Panel></Reveal>
         <Reveal delay={0.5}><Panel className="overflow-hidden"><img src={media.zebraIds} alt="Pedestrians on a zebra crossing with numbered tracking boxes" loading="lazy" className="aspect-square w-full object-cover object-top" /></Panel></Reveal>
         <Reveal delay={0.55}><Panel className="overflow-hidden"><img src={media.avPerception} alt="Driving scene with 3D boxes around vehicles and sensor path lines" loading="lazy" className="aspect-square w-full object-cover object-center" /></Panel></Reveal>
-        <Reveal delay={0.6} className="md:col-span-2"><Panel className="overflow-hidden"><img src={media.trafficHud} alt="City intersection read by a traffic control system, with vehicle and pedestrian boxes" loading="lazy" className="aspect-[2/1] w-full object-cover" /></Panel></Reveal>
+        <Reveal delay={0.6} className="lg:col-span-2"><Panel className="overflow-hidden"><img src={media.trafficHud} alt="City intersection read by a traffic control system, with vehicle and pedestrian boxes" loading="lazy" className="aspect-[2/1] w-full object-cover" /></Panel></Reveal>
         <Reveal delay={0.65}><Panel className="overflow-hidden"><img src={media.crosswalkTop} alt="Overhead crosswalk with person and bicycle detection boxes" loading="lazy" className="aspect-square w-full object-cover object-center" /></Panel></Reveal>
-        <Reveal delay={0.7} className="md:col-span-3"><Panel className="overflow-hidden"><img src={media.camWall} alt="Six night camera feeds with person, car and bus labels beside a geo-analysis map" loading="lazy" className="aspect-[5/2] w-full object-cover" /></Panel></Reveal>
+        <Reveal delay={0.7} className="lg:col-span-3"><Panel className="overflow-hidden"><img src={media.camWall} alt="Six night camera feeds with person, car and bus labels beside a geo-analysis map" loading="lazy" className="aspect-[5/2] w-full object-cover" /></Panel></Reveal>
       </div>
     </section>
   );
@@ -298,7 +298,7 @@ function Responsible() {
       <SectionBg video={media.nycGif} poster={media.nightCv} position="object-[50%_70%]" />
       <div className="relative mx-auto max-w-6xl px-6">
         <SectionHead tag={t("Responsible AI", "ذكاء اصطناعي مسؤول")} title={t("The rules we built it around.", "المبادئ التي يقوم عليها النظام.")} />
-        <dl className="grid gap-x-12 md:grid-cols-2">
+        <dl className="grid gap-x-12 lg:grid-cols-2">
           {r.map(([h, p], k) => (
             <Reveal key={k}>
               <div className="border-t border-border py-6">
@@ -326,7 +326,7 @@ function Impact() {
       <SectionBg video={media.walkGif} poster={media.streetCv} />
       <div className="relative mx-auto max-w-7xl px-6">
         <SectionHead tag={t("Impact", "الأثر المتوقع")} title={t("What we’re aiming for in the pilot.", "ما نستهدفه في المرحلة التجريبية.")} />
-        <div className="grid gap-8 md:grid-cols-3">
+        <div className="grid gap-8 lg:grid-cols-3">
           {m.map((x, k) => (
             <Reveal key={k} delay={k * 0.1}>
               <div className="text-6xl font-bold text-primary sm:text-7xl"><Counter to={x.v} suffix={x.s} /></div>
@@ -352,7 +352,7 @@ function Roadmap() {
       <SectionBg video={media.video} poster={media.streetCv} />
 
       <SectionHead tag={t("Roadmap", "خارطة الطريق")} title={t("Three phases.", "ثلاث مراحل.")} />
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 lg:grid-cols-3">
         {p.map((x, k) => (
           <Reveal key={k} delay={k * 0.1}>
             <Panel className={`h-full p-6 ${k === 0 ? "border-primary/60" : ""}`}>
@@ -448,7 +448,7 @@ function Credits() {
     <section className="relative border-t border-border bg-card/40 py-20">
       <div className="mx-auto max-w-6xl px-6">
         <SectionHead tag={t("The Team", "الفريق")} title={t("Two years in a row.", "عامان على التوالي.")} sub={t("This idea has been developed for the second consecutive year by:", "طُوِّرت هذه الفكرة للعام الثاني على التوالي بواسطة:")} />
-        <ul className="mt-10 grid gap-3 md:grid-cols-2">
+        <ul className="mt-10 grid gap-3 lg:grid-cols-2">
           {team.map((m, i) => (
             <Reveal key={m.n} delay={i * 0.05}>
               <li className="flex h-full items-start gap-4 border border-border bg-background/60 p-5">

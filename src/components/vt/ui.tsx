@@ -62,7 +62,7 @@ export function SectionHead({ tag, title, sub, as = "h2" }: { tag: string; title
       <div dir="ltr" className="mb-4 inline-block bg-primary px-1.5 font-mono text-xs font-semibold leading-5 text-primary-foreground">
         {tag}
       </div>
-      <H className="text-4xl font-extrabold tracking-tight sm:text-6xl">{title}</H>
+      <H className="break-words text-2xl font-extrabold tracking-tight sm:text-4xl lg:text-6xl">{title}</H>
       {sub && <p className="mt-4 text-lg text-muted-foreground">{sub}</p>}
     </Reveal>
   );

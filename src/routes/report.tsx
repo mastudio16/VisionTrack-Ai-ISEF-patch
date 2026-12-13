@@ -89,7 +89,7 @@ function VisionSessionReport() {
   return (
     <div className="relative mx-auto mt-5 max-w-4xl">
       <Panel title={t("Live camera-session analytics · local demo data", "تحليلات جلسة الكاميرا · بيانات عرض محلية")} right={<span className="font-mono text-[10px] text-muted-foreground" dir="ltr">{metrics?.sessionId ?? "NO SESSION"}</span>}>
-        <div className="grid grid-cols-2 gap-px bg-border sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-px bg-border lg:grid-cols-4">
           {[
             [t("Processed inference frames", "إطارات الاستدلال"), metrics?.framesProcessed ?? 0],
             [t("Average inference FPS", "متوسط إطارات الاستدلال"), `${averageFps.toFixed(1)} FPS`],
@@ -108,7 +108,7 @@ function VisionSessionReport() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-3">
           <span className="text-xs text-muted-foreground">{sessionEvents.length} {t("session events · inference remains in this browser", "حدث جلسة · يظل الاستدلال داخل هذا المتصفح")}</span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Btn size="sm" variant="outline" onClick={exportCsv}><Download className="h-3.5 w-3.5" /> EXPORT CSV REPORT</Btn>
             <Btn size="sm" variant="outline" onClick={exportJson}><Download className="h-3.5 w-3.5" /> EXPORT JSON AUDIT LOG</Btn>
           </div>
@@ -191,8 +191,8 @@ function MissingForm() {
   if (step >= 0) return <Verification step={step} onReset={reset} />;
   return (
     <Panel className="p-6">
-      <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
-        <div className="sm:col-span-2"><PhotoInput /></div>
+      <form onSubmit={submit} className="grid gap-4 lg:grid-cols-2">
+        <div className="lg:col-span-2"><PhotoInput /></div>
         <input required aria-label="Full name" placeholder={t("Full name", "الاسم بالكامل")} className={inputClass} />
         <input required type="number" min={0} aria-label="Age" placeholder={t("Age", "العمر")} className={inputClass} />
         <input required aria-label="Last seen place" placeholder={t("Last seen place", "آخر مكان شوهد فيه")} className={inputClass} />
@@ -205,12 +205,12 @@ function MissingForm() {
           <option>{t("Autism", "توحّد")}</option>
           <option>{t("Other", "أخرى")}</option>
         </select>
-        <input required type="tel" aria-label="Contact phone" placeholder={t("Contact phone", "رقم التواصل")} className={`${inputClass} sm:col-span-2`} />
-        <label htmlFor="missing-consent" className="flex items-start gap-3 text-sm text-muted-foreground sm:col-span-2">
+        <input required type="tel" aria-label="Contact phone" placeholder={t("Contact phone", "رقم التواصل")} className={`${inputClass} lg:col-span-2`} />
+        <label htmlFor="missing-consent" className="flex items-start gap-3 text-sm text-muted-foreground lg:col-span-2">
           <input id="missing-consent" required type="checkbox" className="mt-1 accent-[var(--primary)]" />
           {t("I consent to sharing this information with authorized authorities for the purpose of this search.", "أوافق على مشاركة هذه البيانات مع الجهات المختصة لغرض البحث.")}
         </label>
-        <Btn type="submit" className="sm:col-span-2">{t("Preview demo confirmation", "معاينة التأكيد التجريبي")}</Btn>
+        <Btn type="submit" className="lg:col-span-2">{t("Preview demo confirmation", "معاينة التأكيد التجريبي")}</Btn>
       </form>
     </Panel>
   );

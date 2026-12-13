@@ -55,7 +55,7 @@ function DevicesPage() {
 
       <section className="mx-auto max-w-7xl px-6 py-6">
         <Panel title={t("Edge node & active camera telemetry · local demo session", "حالة العقدة الطرفية والكاميرا · جلسة عرض محلية")} right={<Link to="/camera-detection" className="border border-primary/50 px-3 py-1.5 font-mono text-[10px] uppercase text-primary hover:bg-primary/10">{t("Launch in Camera Detection", "فتح في كشف الكاميرا")}</Link>}>
-          <div className="grid gap-px bg-border sm:grid-cols-2">
+          <div className="grid gap-px bg-border lg:grid-cols-2">
             {[
               { id: "ESP32-CAM-NODE-01", active: esp32Active, source: "ESP32-CAM" },
               { id: "INTEGRATED CAMERA", active: browserActive, source: "BROWSER CAMERA" },

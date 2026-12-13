@@ -93,7 +93,7 @@ function Dashboard() {
 
         <Panel title={t("Simulation zones & units", "مناطق وفرق المحاكاة")}>
           <SearchMap origin={c?.lastSeen ?? cameras[0]!.pos} radiusKm={1.8} matches={camMatches} />
-          <ul className="grid grid-cols-2 gap-px bg-border font-mono text-[10px]">
+          <ul className="grid grid-cols-1 gap-px bg-border font-mono text-[10px] lg:grid-cols-2">
             {units.map((u) => (
               <li key={u.id} dir="ltr" className="flex items-center gap-1.5 bg-card px-2 py-1.5">
                 <span className={`h-1.5 w-1.5 rounded-full ${u.busyWith ? "bg-warning" : "bg-success"}`} />{u.name}{u.busyWith && <span className="text-muted-foreground"> → {u.busyWith}</span>}

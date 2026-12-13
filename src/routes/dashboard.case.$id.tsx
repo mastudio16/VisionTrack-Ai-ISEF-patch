@@ -65,7 +65,8 @@ function LiveCasePage({ id }: { id: string }) {
         setLiveCase(payload.case);
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load this case.");
+        if (controller.signal.aborted || (reason instanceof Error && reason.name === "AbortError")) return;
+        setError(reason instanceof Error ? reason.message : "Could not load this case.");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -92,12 +93,12 @@ function LiveCasePage({ id }: { id: string }) {
         </span>
       </div>
       <Panel title={found ? t("Found report", "بلاغ تم العثور فيه") : t("Active report", "بلاغ نشط")}>
-        <div className="grid gap-4 p-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+        <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_12rem]">
           <div className="space-y-3 text-sm">
             <p>{found
               ? t("This person has been reported found. The case remains available here for your records.", "تم الإبلاغ عن العثور على هذا الشخص. تظل تفاصيل الحالة متاحة هنا للرجوع إليها.")
               : t("This report is active and remains part of active search summaries.", "هذا البلاغ نشط ويظل ضمن ملخصات البحث النشطة.")}</p>
-            <dl className="grid gap-2 text-xs sm:grid-cols-2">
+            <dl className="grid gap-2 text-xs lg:grid-cols-2">
               <div><dt className="text-muted-foreground">{t("Age", "العمر")}</dt><dd>{liveCase.age}</dd></div>
               <div><dt className="text-muted-foreground">{t("Last seen", "آخر ظهور")}</dt><dd>{liveCase.last_seen_location}</dd></div>
               <div><dt className="text-muted-foreground">{t("Reported", "تاريخ البلاغ")}</dt><dd>{new Date(liveCase.created_at).toLocaleString()}</dd></div>
@@ -220,7 +221,7 @@ function SimulatedCasePage({ id }: { id: string }) {
         <div className="fixed inset-0 z-[90] flex justify-end bg-background/70" onClick={() => setWhy(null)}>
           <aside role="dialog" aria-modal="true" className="h-full w-full max-w-md overflow-auto border-s border-border bg-card p-5" onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between"><h3 className="font-bold">{t("Why this match?", "لماذا هذا التطابق؟")} <span dir="ltr" className="font-mono text-primary">{cands[why]}%</span></h3><button onClick={() => setWhy(null)} aria-label={t("Close", "إغلاق")}><X className="h-4 w-4" /></button></div>
-            <div className="mb-5 grid grid-cols-2 gap-2">
+            <div className="mb-5 grid grid-cols-1 gap-2 lg:grid-cols-2">
               {[media.crosswalkCv, cameras[why % cameras.length]!.img].map((src, k) => (
                 <div key={k} className="relative aspect-[3/4] overflow-hidden bg-muted">
                   <img src={src} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />

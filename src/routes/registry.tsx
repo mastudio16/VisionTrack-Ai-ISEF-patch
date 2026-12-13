@@ -38,14 +38,14 @@ function Registry() {
     setF({ name: "", age: "", type: "", notes: "", places: "", band: "", consent: false });
   };
   return (
-    <section className="mx-auto max-w-6xl px-6 py-16">
+    <section className="mx-auto w-full max-w-6xl min-w-0 px-4 py-8 sm:px-6 sm:py-16">
       <SectionHead as="h1" tag={t("Safe registry", "السجل الآمن")} title={t("Register before it happens.", "سجّل قبل أن يقع الأمر.")} sub={t("Voluntary and family-managed. If a registered person goes missing, one button opens a ready case.", "تسجيل طوعي تديره الأسرة. إذا فُقد أحد المسجّلين، يكفي زر واحد لفتح حالة جاهزة.")} />
       <CameraReferenceRegistry />
       <div className="grid gap-6 lg:grid-cols-2">
         <Panel title={t("Add a profile", "إضافة ملف")}>
           <form onSubmit={add} className="space-y-3 p-5">
             <label className="flex h-24 cursor-pointer items-center justify-center gap-2 border border-dashed border-border text-sm text-muted-foreground"><Upload className="h-4 w-4" />{t("Upload a recent photo", "ارفع صورة حديثة")}<input type="file" accept="image/*" className="sr-only" /></label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               <input required aria-label={t("Name", "الاسم")} className={inputClass} placeholder={t("Name", "الاسم")} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
               <input required aria-label={t("Age", "العمر")} className={inputClass} placeholder={t("Age", "العمر")} value={f.age} onChange={(e) => setF({ ...f, age: e.target.value })} />
             </div>

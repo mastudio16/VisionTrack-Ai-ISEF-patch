@@ -80,7 +80,7 @@ function Board() {
           )) : <li className="p-5 text-center text-xs text-muted-foreground">{t("No camera-session detections yet. Start Camera Detection to populate this feed.", "لا توجد اكتشافات بعد. ابدأ كشف الكاميرا لعرض النتائج هنا.")}</li>}
         </ul>
       </Panel>
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 lg:grid-cols-3">
         {cols.map((c) => (
           <div key={c.k} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) moveTask(drag, c.k); setDrag(null); }}>
           <Panel title={`${c.l} · ${tasks.filter((x) => x.col === c.k).length}`} className="h-full">

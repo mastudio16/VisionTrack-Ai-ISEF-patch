@@ -37,7 +37,7 @@ function Security() {
     [Network, t("Chain of command by agency and rank", "تسلسل صلاحيات حسب الجهة والرتبة")], [ScanFace, t("Deepfake / tamper detection on uploads", "كشف التزييف والتلاعب في الصور المرفوعة")],
   ] as const;
   const Grid = ({ items }: { items: readonly (readonly [typeof ShieldCheck, string])[] }) => (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid gap-3 lg:grid-cols-3">
       {items.map(([I, l], k) => (
         <Reveal key={l} delay={k * 0.03}><div className="flex h-full items-center gap-3 border border-border bg-card p-4 text-sm"><I className="h-5 w-5 shrink-0 text-primary" />{l}</div></Reveal>
       ))}
@@ -48,7 +48,7 @@ function Security() {
     <section className="mx-auto max-w-6xl space-y-16 px-6 py-16">
       <SectionHead as="h1" tag={t("Security", "الأمان")} title={t("Built to be trusted.", "مصمَّم ليكون جديرًا بالثقة.")} sub={t("Every result is a potential match that a person must review.", "كل نتيجة هي تطابق محتمل لا بد أن يراجعه إنسان.")} />
       <Panel title={t("Live runtime compliance · local demo session", "امتثال وقت التشغيل · جلسة عرض محلية")} className="border-primary/30">
-        <div className="grid gap-px bg-border sm:grid-cols-2">
+        <div className="grid gap-px bg-border lg:grid-cols-2">
           {[
             ["100% LOCAL IN-BROWSER INFERENCE", "ZERO EXTERNAL FRAME UPLOAD", true],
             ["OPT-IN ENROLLMENT GATE", "ACTIVE · CONSENT REQUIRED TO ENROLL", true],
