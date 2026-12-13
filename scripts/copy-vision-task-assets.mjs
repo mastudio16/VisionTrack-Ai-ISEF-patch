@@ -9,6 +9,8 @@ const requiredAssets = [
   ["vision_wasm_module_internal.wasm", "public/models/hands/vision_wasm_module_internal.wasm"],
   ["vision_wasm_module_internal.js", "public/models/object-detector/vision_wasm_module_internal.js"],
   ["vision_wasm_module_internal.wasm", "public/models/object-detector/vision_wasm_module_internal.wasm"],
+  ["vision_wasm_module_internal.js", "public/models/face-mesh/vision_wasm_module_internal.js"],
+  ["vision_wasm_module_internal.wasm", "public/models/face-mesh/vision_wasm_module_internal.wasm"],
 ];
 
 for (const [sourceName, targetPath] of requiredAssets) {
@@ -30,4 +32,6 @@ for (const [sourcePath, targetPath] of [
   await copyFile(source, target);
 }
 
-console.log("Verified bundled MediaPipe Hands and Object Detector model assets.");
+await access(resolve(root, "public/models/face-mesh/face_landmarker.task"));
+
+console.log("Verified bundled MediaPipe Hands, Object Detector, and FaceLandmarker assets.");

@@ -23,6 +23,12 @@ export type IndexedDescriptor = {
 export type LiveFace = FaceApiTypes.WithFaceDescriptor<
   LiveFaceLandmarks
 >;
+export type LiveFaceBox = {
+  detection: {
+    box: { x: number; y: number; width: number; height: number };
+    score: number;
+  };
+};
 
 export type HandPoint = { x: number; y: number; z: number };
 export type LiveHand = {
@@ -638,7 +644,56 @@ export async function detectLiveHands(input: VisionInput, timestamp: number, max
   return hands.map((hand) => ({ ...hand, gesture: inferHandGesture(hand.landmarks) }));
 }
 
-export async function detectLiveObjects(input: VisionInput, _maxWidth = 416, timestamp = performance.now()): Promise<LiveObject[]> {
+export async function detectLiveFaceBoxes(input: VisionInput, maxWidth = 320): Promise<LiveFaceBox[]> {
+  if (!faceapi) return [];
+  const { width: inputWidth, height: inputHeight } = getInputDimensions(input);
+  if (!inputWidth || !inputHeight) return [];
+
+  let inferenceInput: VisionInput = input;
+  let scale = 1;
+  if (input instanceof HTMLVideoElement || input instanceof HTMLImageElement || maxWidth > 0) {
+    scale = Math.min(1, maxWidth > 0 ? maxWidth / inputWidth : 1);
+    if (!faceInputCanvas) faceInputCanvas = document.createElement("canvas");
+    const canvas = faceInputCanvas;
+    canvas.width = Math.max(1, Math.round(inputWidth * scale));
+    canvas.height = Math.max(1, Math.round(inputHeight * scale));
+    const ctx = canvas.getContext("2d", { willReadFrequently: false, desynchronized: true });
+    if (ctx) {
+      ctx.drawImage(input, 0, 0, canvas.width, canvas.height);
+      inferenceInput = canvas;
+    } else {
+      scale = 1;
+    }
+  }
+
+  const detections = await faceapi.detectAllFaces(
+    inferenceInput as unknown as HTMLCanvasElement,
+    new faceapi.SsdMobilenetv1Options({ minConfidence: 0.28, maxResults: 5 }),
+  );
+  return detections.map((face) => {
+    const detection = scale === 1
+      ? face
+      : face.forSize(inputWidth, inputHeight);
+    return {
+      detection: {
+        box: {
+          x: detection.box.x,
+          y: detection.box.y,
+          width: detection.box.width,
+          height: detection.box.height,
+        },
+        score: detection.score,
+      },
+    };
+  });
+}
+
+export async function detectLiveObjects(
+  input: VisionInput,
+  _maxWidth = 416,
+  timestamp = performance.now(),
+  includeCenterCrop = false,
+): Promise<LiveObject[]> {
   const dimensions = getInputDimensions(input);
   if (dimensions.width <= 0 || dimensions.height <= 0) return [];
   if (objectWorker && visionStatus.objectReady && !cocoModel) {
@@ -646,11 +701,11 @@ export async function detectLiveObjects(input: VisionInput, _maxWidth = 416, tim
     const id = ++nextObjectRequestId;
     return new Promise<LiveObject[]>((resolve, reject) => {
       pendingObjectRequests.set(id, { resolve, reject });
-      objectWorker?.postMessage({ type: "frame", id, bitmap, timestamp }, [bitmap]);
+      objectWorker?.postMessage({ type: "frame", id, bitmap, timestamp, includeCenterCrop }, [bitmap]);
     });
   }
   if (!cocoModel) return [];
-  const detections: CocoSsdDetectedObject[] = await cocoModel.detect(input, 15, 0.38);
+  const detections: CocoSsdDetectedObject[] = await cocoModel.detect(input, 20, 0.3);
   return detections.map(({ bbox, class: className, score }) => ({
     bbox: {
       x: bbox[0],

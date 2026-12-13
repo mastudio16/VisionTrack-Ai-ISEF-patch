@@ -12,6 +12,17 @@ const modelAssetPath = new URL(
   `${import.meta.env.BASE_URL}models/object-detector/efficientdet_lite0.tflite`,
   scope.location.origin,
 ).href;
+const SMALL_OBJECT_CLASSES = new Set([
+  "cell phone",
+  "cup",
+  "bottle",
+  "book",
+  "laptop",
+  "backpack",
+  "keyboard",
+  "mouse",
+  "remote",
+]);
 
 async function loadFileset() {
   const wasmModuleUrl = new URL("vision_wasm_module_internal.js", wasmBase).href;
@@ -24,8 +35,8 @@ async function initialize() {
     const fileset = await loadFileset();
     const options = {
       runningMode: "VIDEO",
-      scoreThreshold: 0.38,
-      maxResults: 15,
+      scoreThreshold: 0.3,
+      maxResults: 20,
     };
 
     try {
@@ -61,6 +72,49 @@ async function initialize() {
   }
 }
 
+function intersectionOverUnion(a, b) {
+  const left = Math.max(a.x, b.x);
+  const top = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  const intersection = Math.max(0, right - left) * Math.max(0, bottom - top);
+  const union = a.width * a.height + b.width * b.height - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+
+function mapDetections(detections, offsetX = 0, offsetY = 0) {
+  return detections.flatMap((detection) => {
+    const box = detection.boundingBox;
+    const category = detection.categories[0];
+    if (!box || !category) return [];
+    const className = category.categoryName || category.displayName || "object";
+    const minimumScore = SMALL_OBJECT_CLASSES.has(className.toLowerCase()) ? 0.32 : 0.38;
+    if (category.score < minimumScore) return [];
+    return [{
+      bbox: {
+        x: box.originX + offsetX,
+        y: box.originY + offsetY,
+        width: box.width,
+        height: box.height,
+      },
+      className,
+      score: category.score,
+    }];
+  });
+}
+
+function suppressDuplicates(objects) {
+  const kept = [];
+  for (const object of [...objects].sort((a, b) => b.score - a.score)) {
+    if (kept.some((candidate) =>
+      candidate.className === object.className
+      && intersectionOverUnion(candidate.bbox, object.bbox) > 0.45,
+    )) continue;
+    kept.push(object);
+  }
+  return kept;
+}
+
 scope.onmessage = async (event) => {
   const message = event.data;
   if (message.type === "initialize") {
@@ -69,26 +123,27 @@ scope.onmessage = async (event) => {
   }
 
   if (message.type !== "frame") return;
-  const { id, bitmap, timestamp } = message;
+  const { id, bitmap, timestamp, includeCenterCrop } = message;
   try {
     if (!objectDetector) throw new Error("EfficientDet object model is not initialized");
-    const result = objectDetector.detectForVideo(bitmap, timestamp);
-    const objects = result.detections.flatMap((detection) => {
-      const box = detection.boundingBox;
-      const category = detection.categories[0];
-      if (!box || !category || category.score < 0.38) return [];
-      return [{
-        bbox: {
-          x: box.originX,
-          y: box.originY,
-          width: box.width,
-          height: box.height,
-        },
-        className: category.categoryName || category.displayName || "object",
-        score: category.score,
-      }];
-    });
-    scope.postMessage({ type: "objects", id, objects });
+    const objects = mapDetections(objectDetector.detectForVideo(bitmap, timestamp).detections);
+    if (includeCenterCrop) {
+      const cropWidth = Math.max(1, Math.round(bitmap.width * 0.55));
+      const cropHeight = Math.max(1, Math.round(bitmap.height * 0.55));
+      const cropX = Math.round((bitmap.width - cropWidth) / 2);
+      const cropY = Math.round((bitmap.height - cropHeight) / 2);
+      let crop;
+      try {
+        crop = await createImageBitmap(bitmap, cropX, cropY, cropWidth, cropHeight);
+        const cropDetections = objectDetector.detectForVideo(crop, timestamp + 0.01).detections;
+        objects.push(...mapDetections(cropDetections, cropX, cropY));
+      } catch (error) {
+        console.warn(`[EfficientDet] Center-crop pass failed; retaining full-frame detections: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        crop?.close();
+      }
+    }
+    scope.postMessage({ type: "objects", id, objects: suppressDuplicates(objects) });
   } catch (error) {
     scope.postMessage({
       type: "frame-error",
