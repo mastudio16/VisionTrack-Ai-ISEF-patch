@@ -82,7 +82,7 @@ function Hero() {
 
   return (
     <section className="relative isolate min-h-[calc(100dvh-56px)] lg:min-h-[calc(100dvh-65px)] scanlines">
-      <MediaCycle layers={HERO_LAYERS} className="pointer-events-none z-[-2] contrast-[0.9]" />
+      <MediaCycle layers={HERO_LAYERS} className="pointer-events-none z-[-2] brightness-[1.08] contrast-[1.05]" />
       <div className="pointer-events-none absolute inset-0 z-[5] hidden sm:block">
         {boxes.map((b, i) => <DetectionBox key={i} {...b} confidence={b.conf} color="yellow" delay={1 + i * 0.2} />)}
         <DetectionBox label="POTENTIAL MATCH" confidence={87} color="red" x={74} y={65} w={5.5} h={20} delay={2.2} alert />
@@ -90,7 +90,7 @@ function Hero() {
           <motion.line x1="79.5%" y1="72%" x2="94%" y2="79%" stroke="var(--det-red)" strokeWidth="1" strokeDasharray="4 4" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ delay: 2.6, duration: 1 }} />
         </svg>
       </div>
-      <div className="pointer-events-none absolute inset-0 z-0 bg-black/75 backdrop-blur-[1px]" />
+      <div className="pointer-events-none absolute inset-0 z-0 bg-black/55 backdrop-blur-[1px]" />
 
       <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-56px)] max-w-7xl flex-col justify-center px-4 py-5 md:min-h-[calc(100dvh-56px)] md:px-6 md:py-5 lg:min-h-[calc(100dvh-65px)] lg:py-6">
         <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4, duration: 0.8 }} className="max-w-3xl">
