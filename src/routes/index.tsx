@@ -93,8 +93,8 @@ function Hero() {
   ];
 
   return (
-    <section className="relative isolate min-h-[calc(100dvh-56px)] lg:min-h-[calc(100dvh-64px)] scanlines">
-      <MediaCycle layers={HERO_LAYERS} className="pointer-events-none z-[-2]" />
+    <section className="relative isolate min-h-[calc(100dvh-56px)] lg:min-h-[calc(100dvh-65px)] scanlines">
+      <MediaCycle layers={HERO_LAYERS} className="pointer-events-none z-[-2] contrast-[0.9]" />
       <div className="pointer-events-none absolute inset-0 z-[-1] hidden opacity-15 sm:block">
         {boxes.map((b, i) => <DetectionBox key={i} {...b} confidence={b.conf} color="yellow" jitter delay={1 + i * 0.2} />)}
         <DetectionBox label="POTENTIAL MATCH" confidence={87} color="red" x={74} y={46} w={5.5} h={19} delay={2.2} alert />
@@ -104,27 +104,27 @@ function Hero() {
 
         </svg>
       </div>
-      <div className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-t from-background via-background/75 to-background/60" />
+      <div className="pointer-events-none absolute inset-0 z-0 bg-black/75 backdrop-blur-[1px]" />
 
-      <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-56px)] max-w-7xl flex-col justify-center px-4 py-8 md:min-h-[calc(100dvh-56px)] md:px-6 md:py-12 lg:min-h-[calc(100dvh-64px)] lg:py-14">
+      <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-56px)] max-w-7xl flex-col justify-center px-4 py-5 md:min-h-[calc(100dvh-56px)] md:px-6 md:py-5 lg:min-h-[calc(100dvh-65px)] lg:py-6">
         <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4, duration: 0.8 }} className="max-w-3xl">
-          <div dir="ltr" className="mb-5 inline-block bg-det-magenta px-1.5 font-mono text-xs font-semibold leading-5 text-ink">
+          <div dir="ltr" className="mb-3 inline-block bg-det-magenta px-1.5 font-mono text-xs font-semibold leading-5 text-ink">
             ⚠ {t("Golden Hours protocol", "بروتوكول الساعات الذهبية")}
           </div>
-          <h1 className="break-words text-4xl font-extrabold leading-[0.92] tracking-tighter sm:text-6xl lg:text-8xl">
-            <span className="mb-4 block text-base font-bold tracking-normal text-primary sm:text-lg">{t("VisionTrack AI — AI-assisted missing-person search", "VisionTrack AI — بحث مدعوم بالذكاء الاصطناعي عن المفقودين")}</span>
+          <h1 className="break-words text-4xl font-extrabold leading-[0.92] tracking-tighter xl:text-5xl">
+            <span className="mb-2 block text-sm font-bold tracking-normal text-primary sm:text-base">{t("VisionTrack AI — AI-assisted missing-person search", "VisionTrack AI — بحث مدعوم بالذكاء الاصطناعي عن المفقودين")}</span>
             {t("Every Minute", "كل دقيقة")}<br /><span className="hand-underline">{t("Counts.", "تُحدث فارقًا.")}</span>
           </h1>
-          <p className="mt-6 max-w-xl text-lg font-medium text-foreground/80 sm:text-xl">
+          <p className="mt-3 max-w-xl text-base font-medium text-foreground/80 sm:text-lg">
             {t("AI-powered computer vision to find missing persons during the Golden Hours.", "نظام رؤية حاسوبية يساعد في العثور على المفقودين خلال الساعات الأولى الحاسمة.")}
           </p>
-          <div className="mt-8 flex flex-col gap-3 sm:mt-10 sm:flex-row">
+          <div className="mt-5 flex flex-col gap-2 sm:mt-6 sm:flex-row">
             <Link to="/demo" className={`${btnClass("primary", "lg")} w-full sm:w-auto`}>{t("Launch Live Demo", "جرّب العرض الحي")}</Link>
             <Link to="/report" className={`${btnClass("outline", "lg")} w-full sm:w-auto`}>{t("Try the Report Demo", "جرّب نموذج البلاغ التجريبي")}</Link>
           </div>
-          <p className="mt-3 max-w-xl text-sm text-muted-foreground">{t("Demo only: reports are not sent to our team or the authorities. For a real emergency in Egypt, call the police on 122.", "للعرض التجريبي فقط: لا تُرسَل البلاغات إلى فريقنا أو السلطات. في حالات الطوارئ الحقيقية في مصر، اتصل بالشرطة على الرقم 122.")}</p>
+          <p className="mt-2 max-w-xl text-sm text-muted-foreground">{t("Demo only: reports are not sent to our team or the authorities. For a real emergency in Egypt, call the police on 122.", "للعرض التجريبي فقط: لا تُرسَل البلاغات إلى فريقنا أو السلطات. في حالات الطوارئ الحقيقية في مصر، اتصل بالشرطة على الرقم 122.")}</p>
         </motion.div>
-        <HudText className="mt-8 sm:mt-10" lines={["SYSTEM STATUS: ONLINE", `ACCURACY: ${n.acc}%`, `CAMERAS: ${n.cams} ACTIVE`, `FRAMES: ${n.frames.toLocaleString("en")}`, "MODEL: VISIONTRACK v2"]} />
+        <HudText className="mt-4 sm:mt-5" lines={["SYSTEM STATUS: ONLINE", `ACCURACY: ${n.acc}%`, `CAMERAS: ${n.cams} ACTIVE`, `FRAMES: ${n.frames.toLocaleString("en")}`, "MODEL: VISIONTRACK v2"]} />
       </div>
     </section>
   );

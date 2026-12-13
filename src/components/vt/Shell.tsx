@@ -32,9 +32,9 @@ export function Navbar() {
           <span className="whitespace-nowrap text-[13px] font-bold tracking-tight sm:text-sm lg:text-sm">VisionTrack<span className="text-primary"> AI</span></span>
           <span dir="ltr" className="shrink-0 rounded-sm border border-primary/50 px-1 font-mono text-[9px] uppercase leading-4 text-primary">V2</span>
         </Link>
-        <nav className="ms-auto hidden items-center gap-0 xl:gap-1 lg:flex" aria-label="Main">
+        <nav className="ms-auto hidden items-center gap-2.5 xl:gap-3.5 lg:flex" aria-label="Main">
           {links.map((l) => (
-            <Link key={l.to} to={l.to} activeOptions={{ exact: true }} className={`whitespace-nowrap px-1 py-2 font-mono text-[10px] uppercase text-muted-foreground transition-colors hover:text-foreground lg:text-xs ${lang === "ar" ? "" : "tracking-wide"}`} activeProps={{ className: "text-primary" }}>
+            <Link key={l.to} to={l.to} activeOptions={{ exact: true }} className={`whitespace-nowrap px-0 py-2 font-mono text-[11px] uppercase text-muted-foreground transition-colors hover:text-foreground ${lang === "ar" ? "" : "tracking-wide"}`} activeProps={{ className: "text-primary" }}>
               {l.label}
             </Link>
           ))}
