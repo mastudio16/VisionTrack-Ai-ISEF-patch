@@ -5,6 +5,7 @@ type TensorFlowRuntime = typeof import("@tensorflow/tfjs");
 type CocoSsdRuntime = typeof import("@tensorflow-models/coco-ssd");
 type CocoSsdObjectDetection = Awaited<ReturnType<CocoSsdRuntime["load"]>>;
 type CocoSsdDetectedObject = Awaited<ReturnType<CocoSsdObjectDetection["detect"]>>[number];
+type VisionTasksRuntime = typeof import("@mediapipe/tasks-vision");
 
 export type ProgressCallback = (step: string, progress: number) => void;
 
@@ -60,12 +61,18 @@ type HandWorkerResponse =
   | { type: "init-error"; message: string }
   | { type: "hands"; id: number; delegate: string; hands: Array<Omit<LiveHand, "gesture">> }
   | { type: "frame-error"; id: number; message: string };
+type ObjectWorkerResponse =
+  | { type: "ready"; delegate: string }
+  | { type: "init-error"; message: string }
+  | { type: "objects"; id: number; objects: LiveObject[] }
+  | { type: "frame-error"; id: number; message: string };
 
 let faceapi: typeof FaceApiTypes | null = null;
 let faceApiImport: Promise<typeof FaceApiTypes> | null = null;
 let tensorflowRuntime: TensorFlowRuntime | null = null;
 let tensorflowImport: Promise<TensorFlowRuntime> | null = null;
 let cocoSsdImport: Promise<CocoSsdRuntime> | null = null;
+let visionTasksImport: Promise<VisionTasksRuntime> | null = null;
 const backendInitializations = new WeakMap<object, Promise<string>>();
 const tensorWarmups = new WeakMap<object, Promise<void>>();
 let initPromise: Promise<void> | null = null;
@@ -73,13 +80,19 @@ let faceInitializationPromise: Promise<void> | null = null;
 let descriptorBank: IndexedDescriptor[] = [];
 let cocoModel: CocoSsdObjectDetection | null = null;
 let faceInputCanvas: HTMLCanvasElement | null = null;
-let objectInputCanvas: HTMLCanvasElement | null = null;
 let handWorker: Worker | null = null;
 let handWorkerPromise: Promise<void> | null = null;
+let objectWorker: Worker | null = null;
+let objectWorkerPromise: Promise<void> | null = null;
 let handDelegate = "CPU";
 let nextHandRequestId = 0;
+let nextObjectRequestId = 0;
 const pendingHandRequests = new Map<number, {
   resolve: (hands: Array<Omit<LiveHand, "gesture">>) => void;
+  reject: (error: Error) => void;
+}>();
+const pendingObjectRequests = new Map<number, {
+  resolve: (objects: LiveObject[]) => void;
   reject: (error: Error) => void;
 }>();
 const visionStatus: VisionEngineStatus = {
@@ -128,12 +141,22 @@ function loadCocoSsd() {
   return cocoSsdImport;
 }
 
+function loadVisionTasks() {
+  if (!visionTasksImport) {
+    visionTasksImport = import("@mediapipe/tasks-vision").catch((error: unknown) => {
+      visionTasksImport = null;
+      throw error;
+    });
+  }
+  return visionTasksImport;
+}
+
 export function prefetchVisionRuntime() {
   const loaders: Array<() => Promise<unknown>> = [
     loadTensorFlow,
     loadFaceApi,
     loadCocoSsd,
-    () => import("@mediapipe/tasks-vision"),
+    loadVisionTasks,
   ];
   void (async () => {
     for (const load of loaders) {
@@ -286,7 +309,7 @@ function initHandWorker() {
       activeWorker.terminate();
       if (handWorker === activeWorker) handWorker = null;
       reject(new Error("Hand landmark worker initialization timed out"));
-    }, 10_000);
+    }, 30_000);
     activeWorker.onmessage = (event: MessageEvent<HandWorkerResponse>) => {
       const message = event.data;
       if (message.type === "ready") {
@@ -327,6 +350,58 @@ function initHandWorker() {
     throw error;
   });
   return handWorkerPromise;
+}
+
+function initObjectWorker() {
+  if (objectWorkerPromise) return objectWorkerPromise;
+  objectWorker = new Worker(new URL("./objectVisionWorker.js", import.meta.url), {
+    type: "module",
+    name: "vision-object-detector",
+  });
+  const activeWorker = objectWorker;
+  objectWorkerPromise = new Promise<void>((resolve, reject) => {
+    const initializationTimeout = window.setTimeout(() => {
+      activeWorker.terminate();
+      if (objectWorker === activeWorker) objectWorker = null;
+      reject(new Error("EfficientDet object worker initialization timed out"));
+    }, 35_000);
+    activeWorker.onmessage = (event: MessageEvent<ObjectWorkerResponse>) => {
+      const message = event.data;
+      if (message.type === "ready") {
+        window.clearTimeout(initializationTimeout);
+        visionStatus.backend = `MEDIAPIPE ${message.delegate}`;
+        resolve();
+      } else if (message.type === "init-error") {
+        window.clearTimeout(initializationTimeout);
+        visionStatus.warnings.push(message.message);
+        reject(new Error(message.message));
+      } else if (message.type === "objects" || message.type === "frame-error") {
+        const pending = pendingObjectRequests.get(message.id);
+        if (!pending) return;
+        pendingObjectRequests.delete(message.id);
+        if (message.type === "objects") pending.resolve(message.objects);
+        else pending.reject(new Error(message.message));
+      }
+    };
+    activeWorker.onerror = (event) => {
+      window.clearTimeout(initializationTimeout);
+      const error = new Error(event.message || "Object detection worker failed");
+      visionStatus.warnings.push(error.message);
+      pendingObjectRequests.forEach((request) => request.reject(error));
+      pendingObjectRequests.clear();
+      reject(error);
+    };
+    activeWorker.postMessage({ type: "initialize" });
+  }).catch((error: unknown) => {
+    visionStatus.objectReady = false;
+    if (objectWorker === activeWorker) {
+      activeWorker.terminate();
+      objectWorker = null;
+    }
+    objectWorkerPromise = null;
+    throw error;
+  });
+  return objectWorkerPromise;
 }
 
 export function getVisionEngineStatus(): VisionEngineStatus {
@@ -377,7 +452,7 @@ export async function initializeVisionEngine(
 
       const handTask = (async () => {
         await yieldToMainThread();
-        await withTimeout("MediaPipe HandLandmarker", initHandWorker, 10_000);
+        await withTimeout("MediaPipe HandLandmarker", initHandWorker, 35_000);
       })().then(() => {
         visionStatus.handLoading = false;
         notifyStatus();
@@ -441,43 +516,40 @@ export async function initializeVisionEngine(
         await yieldToMainThread();
         await yieldToMainThread();
         await yieldToMainThread();
-        onProgress("LOADING COCO-SSD", 62);
-        const runtime = await loadTensorFlow();
-        const backend = await withTimeout("TensorFlow.js backend", () => initializeBackend(runtime));
-        visionStatus.backend = `TFJS ${backend}`;
-        await runtime.ready();
-        const cocoSsd = await loadCocoSsd();
-        const loadedModel = await withTimeout(
-          "COCO-SSD lite_mobilenet_v2",
-          async () => {
-            try {
-              return await withTimeout(
-                "Local COCO-SSD model",
-                () => cocoSsd.load({
-                  base: "lite_mobilenet_v2",
-                  modelUrl: `${import.meta.env.BASE_URL}models/coco-ssd/model.json`,
-                }),
-                30_000,
-              );
-            } catch (localError) {
-              try {
-                return await withTimeout(
-                  "COCO-SSD CDN fallback",
-                  () => cocoSsd.load({ base: "lite_mobilenet_v2" }),
-                  30_000,
-                );
-              } catch (fallbackError) {
-                const localMessage = localError instanceof Error ? localError.message : String(localError);
-                const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
-                throw new Error(`Local COCO-SSD load failed (${localMessage}); CDN fallback failed (${fallbackMessage})`);
-              }
-            }
-          },
-          65_000,
-        );
-        await warmTensorFlowOnce(runtime);
-        await runWhenIdle(() => withTimeout("COCO-SSD warm-up", () => loadedModel.detect(warmupCanvas, 8, 0.5), 30_000));
-        cocoModel = loadedModel;
+        onProgress("LOADING EFFICIENTDET LITE0", 62);
+        let detectorError: unknown;
+        try {
+          await withTimeout("MediaPipe EfficientDet Lite0 worker", initObjectWorker, 36_000);
+        } catch (error) {
+          detectorError = error;
+          visionStatus.warnings.push(
+            `Local EfficientDet Lite0 initialization failed: ${error instanceof Error ? error.message : String(error)}; falling back to local COCO-SSD.`,
+          );
+        }
+
+        if (!visionStatus.objectReady) {
+          const runtime = await loadTensorFlow();
+          const backend = await withTimeout("TensorFlow.js backend", () => initializeBackend(runtime));
+          visionStatus.backend = `TFJS ${backend}`;
+          await runtime.ready();
+          const cocoSsd = await loadCocoSsd();
+          const loadedModel = await withTimeout(
+            "Local COCO-SSD lite_mobilenet_v2",
+            () => cocoSsd.load({
+              base: "lite_mobilenet_v2",
+              modelUrl: `${import.meta.env.BASE_URL}models/coco-ssd/model.json`,
+            }),
+            60_000,
+          );
+          await warmTensorFlowOnce(runtime);
+          await runWhenIdle(() => withTimeout("COCO-SSD warm-up", () => loadedModel.detect(warmupCanvas, 15, 0.38), 30_000));
+          cocoModel = loadedModel;
+          if (detectorError) {
+            visionStatus.warnings.push(
+              `Local COCO-SSD is active after EfficientDet failed: ${detectorError instanceof Error ? detectorError.message : String(detectorError)}`,
+            );
+          }
+        }
         visionStatus.objectReady = true;
         visionStatus.objectLoading = false;
         notifyStatus();
@@ -566,36 +638,25 @@ export async function detectLiveHands(input: VisionInput, timestamp: number, max
   return hands.map((hand) => ({ ...hand, gesture: inferHandGesture(hand.landmarks) }));
 }
 
-export async function detectLiveObjects(input: VisionInput, maxWidth = 416): Promise<LiveObject[]> {
+export async function detectLiveObjects(input: VisionInput, _maxWidth = 416, timestamp = performance.now()): Promise<LiveObject[]> {
   const dimensions = getInputDimensions(input);
-  const runtime = tensorflowRuntime;
-  if (!cocoModel || !runtime || dimensions.width <= 0 || dimensions.height <= 0) return [];
-  const scale = Math.min(1, maxWidth / dimensions.width);
-  const width = Math.max(1, Math.round(dimensions.width * scale));
-  const height = Math.max(1, Math.round(dimensions.height * scale));
-  if (!objectInputCanvas) objectInputCanvas = document.createElement("canvas");
-  const canvas = objectInputCanvas;
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
+  if (dimensions.width <= 0 || dimensions.height <= 0) return [];
+  if (objectWorker && visionStatus.objectReady && !cocoModel) {
+    const bitmap = await createImageBitmap(input);
+    const id = ++nextObjectRequestId;
+    return new Promise<LiveObject[]>((resolve, reject) => {
+      pendingObjectRequests.set(id, { resolve, reject });
+      objectWorker?.postMessage({ type: "frame", id, bitmap, timestamp }, [bitmap]);
+    });
   }
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Unable to create the local COCO-SSD input canvas");
-  ctx.drawImage(input, 0, 0, width, height);
-  const inputTensor = runtime.tidy(() => runtime.browser.fromPixels(canvas));
-  let detections: CocoSsdDetectedObject[];
-  try {
-    detections = await cocoModel.detect(inputTensor, 8, 0.5);
-  } finally {
-    inputTensor.dispose();
-  }
-  const inverseScale = 1 / scale;
+  if (!cocoModel) return [];
+  const detections: CocoSsdDetectedObject[] = await cocoModel.detect(input, 15, 0.38);
   return detections.map(({ bbox, class: className, score }) => ({
     bbox: {
-      x: bbox[0] * inverseScale,
-      y: bbox[1] * inverseScale,
-      width: bbox[2] * inverseScale,
-      height: bbox[3] * inverseScale,
+      x: bbox[0],
+      y: bbox[1],
+      width: bbox[2],
+      height: bbox[3],
     },
     className,
     score,
@@ -608,9 +669,13 @@ export function disposeVisionEngine() {
   handWorkerPromise = null;
   pendingHandRequests.forEach((request) => request.reject(new Error("Vision engine disposed")));
   pendingHandRequests.clear();
+  objectWorker?.terminate();
+  objectWorker = null;
+  objectWorkerPromise = null;
+  pendingObjectRequests.forEach((request) => request.reject(new Error("Vision engine disposed")));
+  pendingObjectRequests.clear();
   cocoModel?.dispose();
   cocoModel = null;
-  objectInputCanvas = null;
   faceInputCanvas = null;
   faceInitializationPromise = null;
   visionStatus.faceReady = false;

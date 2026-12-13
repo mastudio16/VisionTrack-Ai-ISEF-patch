@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "tsx watch server/index.ts",
     "start": "NODE_ENV=production bash scripts/with-onnx-runtime.sh bun server/index.ts",
+    "postinstall": "node scripts/copy-vision-task-assets.mjs",
+    "prebuild": "node scripts/copy-vision-task-assets.mjs",
     "build": "vite build && tsc --noEmit",
     "build:dev": "vite build --mode development",
     "db:push": "drizzle-kit push",

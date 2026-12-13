@@ -112,6 +112,13 @@ type TrackCandidate<T> = {
   confidence: number;
   value: T;
 };
+type TrackOptions = {
+  spawn: number;
+  keep: number;
+  alpha?: number;
+  maxMissedFrames?: number;
+  gracePeriodMs?: number;
+};
 
 type DetectedEntity = {
   id: string;
@@ -219,13 +226,14 @@ function updateTracks<T>(
   frameWidth: number,
   allocateId: () => string,
   createPayload: (candidate: TrackCandidate<T>, previous: T | undefined, box: TrackBox) => T,
-  thresholds = { spawn: 0, keep: 0 },
+  thresholds: TrackOptions = { spawn: 0, keep: 0 },
 ) {
-  const gracePeriodMs = 650;
+  const gracePeriodMs = thresholds.gracePeriodMs ?? 650;
+  const maxMissedFrames = thresholds.maxMissedFrames ?? 5;
   const ownRecords = [...records.values()].filter((record) => record.kind === kind);
   ownRecords.forEach((record) => {
     record.missedFrames += 1;
-    if (now - record.lastSeenAt > gracePeriodMs || record.missedFrames > 5) records.delete(record.id);
+    if (now - record.lastSeenAt > gracePeriodMs || record.missedFrames > maxMissedFrames) records.delete(record.id);
   });
   const matched = new Set<string>();
   const output: Array<{ value: T; meta: TrackMeta }> = [];
@@ -253,7 +261,7 @@ function updateTracks<T>(
     if (!best && candidate.confidence < thresholds.spawn) continue;
     const previousBox = best?.box;
     const box = previousBox
-      ? smoothTrackBox(previousBox, candidate.box, frameWidth, 0.55)
+      ? smoothTrackBox(previousBox, candidate.box, frameWidth, thresholds.alpha ?? 0.55)
       : candidate.box;
     const priorPayload = best?.payload as T | undefined;
     const value = createPayload(candidate, priorPayload, box);
@@ -676,6 +684,7 @@ export function CameraDetection() {
   const [objectCount, setObjectCount] = useState(0);
   const [handCount, setHandCount] = useState(0);
   const [engineStatus, setEngineStatus] = useState(getVisionEngineStatus());
+  const [preflightVisible, setPreflightVisible] = useState(false);
   const [tensorCount, setTensorCount] = useState(0);
   const [peak, setPeak] = useState(0);
   const [inferenceError, setInferenceError] = useState("");
@@ -1023,6 +1032,41 @@ export function CameraDetection() {
     if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
   }, []);
 
+  const runCameraPreflight = useCallback(async (requestId: number) => {
+    setPreflightVisible(true);
+    void initializeVisionEngine(
+      () => undefined,
+      (status) => {
+        if (!isMountedRef.current) return;
+        setEngineStatus(status);
+        updateRuntime({ ...status, tensorCount: getTensorCount() });
+      },
+    ).catch((caught: unknown) => {
+      if (!isMountedRef.current) return;
+      const message = caught instanceof Error ? caught.message : "Vision engine initialization failed.";
+      console.error("Vision engine preflight failed:", caught);
+      setError(message);
+    });
+
+    const isReady = (status: ReturnType<typeof getVisionEngineStatus>) =>
+      status.faceReady && (!showHands || status.handReady) && (!showObjects || status.objectReady);
+    const deadline = Date.now() + 5000;
+    let status = getVisionEngineStatus();
+    while (!isReady(status) && Date.now() < deadline) {
+      if (requestId !== cameraRequestIdRef.current) {
+        setPreflightVisible(false);
+        return false;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+      status = getVisionEngineStatus();
+      setEngineStatus(status);
+      updateRuntime({ ...status, tensorCount: getTensorCount() });
+    }
+
+    setPreflightVisible(false);
+    return requestId === cameraRequestIdRef.current;
+  }, [showHands, showObjects, updateRuntime]);
+
   const startCamera = useCallback(async (requestedFacingMode: "user" | "environment" = facingMode) => {
     const activeVideo = videoRef.current;
     if (
@@ -1058,6 +1102,10 @@ export function CameraDetection() {
         isStartingRef.current = false;
         return;
       }
+      if (!await runCameraPreflight(requestId)) {
+        isStartingRef.current = false;
+        return;
+      }
       activeSourceRef.current = image;
       reconnectAttemptsRef.current = 0;
       runningRef.current = true;
@@ -1080,6 +1128,7 @@ export function CameraDetection() {
     const cameraController = new AbortController();
     cameraStartControllerRef.current = cameraController;
     try {
+      if (!await runCameraPreflight(requestId)) return;
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
       if (videoRef.current) {
@@ -1180,7 +1229,7 @@ export function CameraDetection() {
       if (requestId === cameraRequestIdRef.current) isStartingRef.current = false;
       if (cameraStartControllerRef.current === cameraController) cameraStartControllerRef.current = null;
     }
-  }, [cameraSource, captureResolution, deviceId, esp32Url, facingMode, startVisionSession, t, touchMobile, updateCamera]);
+  }, [cameraSource, captureResolution, deviceId, esp32Url, facingMode, runCameraPreflight, startVisionSession, t, touchMobile, updateCamera]);
 
   const flipCamera = useCallback(() => {
     if (cameraSource !== "local") return;
@@ -1548,7 +1597,7 @@ export function CameraDetection() {
       objectBusyRef.current = true;
       tensorflowBusyRef.current = true;
       const start = performance.now();
-      void detectLiveObjects(source, inferenceWidth).then((nextObjects) => {
+      void detectLiveObjects(source, inferenceWidth, now).then((nextObjects) => {
         if (!active || !runningRef.current || cameraGeneration !== cameraRequestIdRef.current) return;
         const deduplicatedObjects = suppressObjectDuplicates(nextObjects);
         const elapsed = Math.round(performance.now() - start);
@@ -1576,7 +1625,13 @@ export function CameraDetection() {
           width,
           () => `TRK-${String(++trackSequenceRef.current).padStart(2, "0")}`,
           (candidate, _previous, bbox) => ({ ...candidate.value, bbox }),
-          { spawn: 0.58, keep: 0.42 },
+          {
+            spawn: 0.38,
+            keep: 0.32,
+            alpha: 0.65,
+            maxMissedFrames: 4,
+            gracePeriodMs: 1600,
+          },
         ).map(({ value, meta }) => ({ ...value, ...meta }));
         setObjects(renderedObjectsRef.current);
         setObjectCount(renderedObjectsRef.current.length);
@@ -2149,6 +2204,30 @@ export function CameraDetection() {
                 className={`absolute inset-0 h-full w-full object-contain ${cameraSource === "esp32" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
               />
               <canvas ref={canvasRef} className="pointer-events-none absolute z-10" />
+              {preflightVisible && (
+                <div className="absolute inset-0 z-30 grid place-items-center bg-[#0D0D0D]/95 p-4">
+                  <div className="w-full max-w-sm border border-[#F5B727]/40 bg-[#141414] p-4 shadow-xl">
+                    <div className="mb-4 flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.12em] text-[#F5B727]">
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-[#F5B727]" />
+                      INITIALIZING VISION ENGINES...
+                    </div>
+                    <div className="space-y-2 font-mono text-[10px] uppercase tracking-[0.06em]">
+                      {([
+                        ["Face Recognition Engine", engineStatus.faceReady, engineStatus.faceLoading, true],
+                        ["Hand Skeleton 21-PT Engine", engineStatus.handReady, engineStatus.handLoading, showHands],
+                        ["Object Detector 80-Class", engineStatus.objectReady, engineStatus.objectLoading, showObjects],
+                      ] as const).map(([label, ready, loading, enabled]) => (
+                        <div key={label} className="flex items-center justify-between gap-3 border-t border-[#2A2A2A] pt-2">
+                          <span className="min-w-0 text-muted-foreground">{label}</span>
+                          <span className={enabled ? ready ? "shrink-0 text-[#10B981]" : loading ? "shrink-0 text-[#F5B727]" : "shrink-0 text-[#EF4444]" : "shrink-0 text-muted-foreground"}>
+                            {!enabled ? "DISABLED" : ready ? "READY" : loading ? "LOADING..." : "UNAVAILABLE"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
               {cameraSource === "local" && (
                 <button onClick={flipCamera} className="absolute right-2.5 top-2.5 z-20 border border-[#F5B727]/70 bg-[#0D0D0D]/70 px-2.5 py-2 font-mono text-[10px] uppercase tracking-wider text-[#F5B727] backdrop-blur-md lg:hidden">
                     {lang === "ar" ? `قلب الكاميرا · ${facingMode === "user" ? "أمامي" : "خلفي"}` : `FLIP CAMERA · ${facingMode === "user" ? "FRONT" : "REAR"}`}
