@@ -448,6 +448,32 @@
                          "photos":  [
                                         "/enrolled/subject-33-garage-mixedlight.jpg"
                                     ]
+                     },
+                     {
+                         "subjectId":  "VT-OPT-YS03",
+                         "id":  "VT-OPT-YS03",
+                         "label":  "Youssef Salama",
+                         "subjectName":  "Youssef Salama",
+                         "nameAr":  "يوسف سلامة",
+                         "age":  18,
+                         "location":  "Alexandria, Egypt",
+                         "locationAr":  "الإسكندرية",
+                         "roleOrNotes":  "Enrolled Subject / Demo Profile",
+                         "notes":  "None",
+                         "consentGranted":  true,
+                         "optInVerified":  true,
+                         "consentTimestamp":  "2026-12-13T09:09:54.511Z",
+                         "enrolledAt":  "2026-12-13T09:09:54.511Z",
+                         "photos":  [
+                                        "/enrolled/youssef-salama-01.png",
+                                        "/enrolled/youssef-salama-02.png",
+                                        "/enrolled/youssef-salama-03.png"
+                                    ],
+                         "activePhotos":  [
+                                              "/enrolled/youssef-salama-01.png",
+                                              "/enrolled/youssef-salama-02.png",
+                                              "/enrolled/youssef-salama-03.png"
+                                          ]
                      }
                  ]
 }

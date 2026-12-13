@@ -8,7 +8,7 @@ import {
   updateDescriptorManifestHash,
 } from "@/lib/faceDescriptorCache";
 import { useLang } from "@/lib/i18n";
-import { createLocalPhotoDataUrl, useVisionSession, type OptInProfile } from "@/lib/visionSession";
+import { createLocalPhotoDataUrl, useVisionSession } from "@/lib/visionSession";
 
 export const Route = createFileRoute("/registry")({
   staticData: { sitemap: true },
@@ -80,12 +80,18 @@ function Registry() {
 type ManifestReference = {
   id: string;
   label: string;
+  nameAr?: string;
+  age?: number;
+  location?: string;
+  locationAr?: string;
+  roleOrNotes?: string;
+  notes?: string;
   consentGranted: boolean;
-  optInVerified: boolean;
+  optInVerified?: boolean;
   consentTimestamp: string;
   photos: string[];
   activePhotos?: string[];
-  custom?: false;
+  custom?: boolean;
 };
 
 function CameraReferenceRegistry() {
@@ -120,6 +126,12 @@ function CameraReferenceRegistry() {
         id?: string;
         label?: string;
         subjectName?: string;
+        nameAr?: string;
+        age?: number;
+        location?: string;
+        locationAr?: string;
+        roleOrNotes?: string;
+        notes?: string;
         consentGranted?: boolean;
         optInVerified?: boolean;
         consentTimestamp?: string;
@@ -131,6 +143,12 @@ function CameraReferenceRegistry() {
         const parsed = (manifest.profiles ?? []).map((profile) => ({
           id: String(profile.subjectId ?? profile.id ?? "UNKNOWN"),
           label: String(profile.label ?? profile.subjectName ?? "Opt-In Profile"),
+          ...(profile.nameAr ? { nameAr: String(profile.nameAr) } : {}),
+          ...(typeof profile.age === "number" ? { age: profile.age } : {}),
+          ...(profile.location ? { location: String(profile.location) } : {}),
+          ...(profile.locationAr ? { locationAr: String(profile.locationAr) } : {}),
+          ...(profile.roleOrNotes ? { roleOrNotes: String(profile.roleOrNotes) } : {}),
+          ...(profile.notes ? { notes: String(profile.notes) } : {}),
           consentGranted: profile.consentGranted === true,
           optInVerified: profile.optInVerified === true || profile.consentGranted === true,
           consentTimestamp: String(profile.consentTimestamp ?? profile.enrolledAt ?? ""),
@@ -175,11 +193,11 @@ function CameraReferenceRegistry() {
     return () => { active = false; };
   }, [customProfiles, seededProfiles]);
 
-  const profiles = useMemo(() => [
+  const profiles = useMemo<ManifestReference[]>(() => [
     ...seededProfiles,
-    ...customProfiles.map((profile): OptInProfile => profile),
+    ...customProfiles.map((profile): ManifestReference => profile),
   ].sort((a, b) => {
-    const priority = (id: string) => id === "VT-OPT-MN01" ? 0 : id === "VT-OPT-AW02" ? 1 : 2;
+    const priority = (id: string) => id === "VT-OPT-MN01" ? 0 : id === "VT-OPT-AW02" ? 1 : id === "VT-OPT-YS03" ? 2 : 3;
     return priority(a.id) - priority(b.id);
   }), [customProfiles, seededProfiles]);
   const visible = profiles.filter((profile) => `${profile.id} ${profile.label}`.toLowerCase().includes(filter.toLowerCase()));
@@ -229,7 +247,14 @@ function CameraReferenceRegistry() {
                   : <span className="grid h-11 w-11 shrink-0 place-items-center border border-border font-mono text-[9px] text-muted-foreground">NO PHOTO</span>}
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">{profile.label}</div>
+                  {profile.nameAr && <div dir="rtl" className="truncate text-xs text-muted-foreground">{profile.nameAr}</div>}
                   <div dir="ltr" className="font-mono text-[10px] text-muted-foreground">{profile.id} · {profile.photos.length} PHOTO{profile.photos.length === 1 ? "" : "S"}</div>
+                  {(profile.age !== undefined || profile.location || profile.roleOrNotes) && (
+                    <div className="truncate text-[10px] text-muted-foreground">
+                      {[profile.age !== undefined ? `${profile.age}` : "", profile.roleOrNotes, profile.location, profile.locationAr].filter(Boolean).join(" · ")}
+                    </div>
+                  )}
+                  {profile.notes && profile.notes !== "None" && <div className="truncate text-[10px] text-muted-foreground">{profile.notes}</div>}
                   <div className="font-mono text-[9px] text-success">{profile.consentGranted && (!("optInVerified" in profile) || profile.optInVerified) ? t("OPT-IN CONSENT VERIFIED", "تم التحقق من الموافقة الاختيارية") : t("CONSENT NOT VERIFIED", "لم يتم التحقق من الموافقة")}</div>
                   <div className={`font-mono text-[9px] ${getActiveReferencePhotos(profile).length > 0 && getActiveReferencePhotos(profile).every((path) => cachedPhotoPaths.has(path)) ? "text-success" : "text-muted-foreground"}`}>
                       {getActiveReferencePhotos(profile).length === 0

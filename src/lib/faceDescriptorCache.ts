@@ -10,7 +10,7 @@ const DB_NAME = "visiontrack-face-descriptors";
 const STORE_NAME = "descriptors";
 const MANIFEST_HASH_KEY = "visiontrack.referenceManifestHash";
 const LOCAL_DESCRIPTOR_PREFIX = "visiontrack.faceDescriptor.v1:";
-const PRIMARY_PROFILE_IDS = new Set(["VT-OPT-MN01", "VT-OPT-AW02"]);
+const PRIMARY_PROFILE_IDS = new Set(["VT-OPT-MN01", "VT-OPT-AW02", "VT-OPT-YS03"]);
 export const MAX_ACTIVE_REFERENCE_PHOTOS = 3;
 let dbPromise: Promise<IDBDatabase> | null = null;
 let activeManifestHash = "";
@@ -41,8 +41,7 @@ function isDescriptor(value: unknown): value is number[] {
 
 export function getActiveReferencePhotos(profile: ManifestProfile): string[] {
   if (profile.consentGranted === false) return [];
-  const isPinnedProfile = profile.id === "VT-OPT-MN01" || profile.id === "VT-OPT-AW02";
-  if (!isPinnedProfile && !profile.custom) return [];
+  if (!PRIMARY_PROFILE_IDS.has(profile.id) && !profile.custom) return [];
   const selectedPhotos = profile.activePhotos?.filter((photo) => profile.photos.includes(photo)) ?? profile.photos;
   return selectedPhotos.slice(0, MAX_ACTIVE_REFERENCE_PHOTOS);
 }

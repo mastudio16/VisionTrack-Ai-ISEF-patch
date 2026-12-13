@@ -15,6 +15,12 @@ describe("getActiveReferencePhotos", () => {
       photos: ["mohamed-1.jpg", "mohamed-2.jpg"],
       consentGranted: true,
     })).toEqual(["mohamed-1.jpg", "mohamed-2.jpg"]);
+    expect(getActiveReferencePhotos({
+      id: "VT-OPT-YS03",
+      photos: ["youssef-1.png", "youssef-2.png", "youssef-3.png"],
+      activePhotos: ["youssef-3.png", "youssef-1.png", "youssef-2.png"],
+      consentGranted: true,
+    })).toEqual(["youssef-3.png", "youssef-1.png", "youssef-2.png"]);
   });
 
   it("excludes unpinned demo entries and profiles without consent", () => {
@@ -30,14 +36,15 @@ describe("getActiveReferencePhotos", () => {
     })).toEqual([]);
   });
 
-  it("limits background enrollment indexing to Mohamed and Ahmed", () => {
+  it("limits background enrollment indexing to curated consented subjects", () => {
     const profiles = [
       { id: "VT-OPT-010", photos: ["demo.jpg"] },
       { id: "VT-OPT-AW02", photos: ["ahmed.jpg"] },
       { id: "VT-OPT-CUSTOM", photos: ["custom.jpg"], custom: true },
       { id: "VT-OPT-MN01", photos: ["mohamed.jpg"] },
+      { id: "VT-OPT-YS03", photos: ["youssef.jpg"] },
     ];
     expect(getPrimaryReferenceProfiles(profiles).map(({ id }) => id))
-      .toEqual(["VT-OPT-AW02", "VT-OPT-MN01"]);
+      .toEqual(["VT-OPT-AW02", "VT-OPT-MN01", "VT-OPT-YS03"]);
   });
 });
