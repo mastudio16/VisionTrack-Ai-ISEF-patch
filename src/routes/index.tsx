@@ -6,7 +6,6 @@ import {
   ShieldCheck, Scale, Lock, Eye, FlaskConical, Gavel, Mail,
 } from "lucide-react";
 import { DetectionBox } from "@/components/vt/DetectionBox";
-import { HudText } from "@/components/vt/HudText";
 import { SearchMap } from "@/components/vt/SearchMap";
 import { MediaCycle, type CycleLayer } from "@/components/vt/MediaCycle";
 
@@ -71,30 +70,25 @@ function Index() {
   );
 }
 
-function useTicker() {
-  const [n, setN] = useState({ cams: 128, frames: 48210, acc: 94.2 });
-  useEffect(() => {
-    const id = setInterval(() => setN((p) => ({ cams: 126 + Math.floor(Math.random() * 4), frames: p.frames + Math.floor(Math.random() * 90 + 20), acc: +(93.8 + Math.random() * 0.8).toFixed(1) })), 1000);
-    return () => clearInterval(id);
-  }, []);
-  return n;
-}
-
 function Hero() {
   const { t } = useLang();
-  const n = useTicker();
   const boxes = [
-    { label: "person", conf: 93, x: 66, y: 24, w: 5, h: 18 },
-    { label: "person", conf: 73, x: 76, y: 36, w: 5, h: 18 },
-    { label: "person", conf: 61, x: 88, y: 25, w: 5, h: 17 },
-    { label: "person", conf: 88, x: 80, y: 72, w: 5, h: 18 },
+    { label: "person", conf: 88, x: 66, y: 24, w: 5, h: 22 },
+    { label: "person", conf: 77, x: 77, y: 39, w: 5, h: 23 },
+    { label: "person", conf: 62, x: 88, y: 29, w: 5, h: 23 },
+    { label: "person", conf: 31, x: 92, y: 65, w: 5, h: 23 },
+    { label: "person", conf: 86, x: 82, y: 83, w: 5, h: 21 },
   ];
 
   return (
     <section className="relative isolate min-h-[calc(100dvh-56px)] lg:min-h-[calc(100dvh-65px)] scanlines">
       <MediaCycle layers={HERO_LAYERS} className="pointer-events-none z-[-2] contrast-[0.9]" />
-      <div className="pointer-events-none absolute inset-0 z-[-1] hidden sm:block">
+      <div className="pointer-events-none absolute inset-0 z-[5] hidden sm:block">
         {boxes.map((b, i) => <DetectionBox key={i} {...b} confidence={b.conf} color="yellow" delay={1 + i * 0.2} />)}
+        <DetectionBox label="POTENTIAL MATCH" confidence={87} color="red" x={74} y={65} w={5.5} h={20} delay={2.2} alert />
+        <svg className="absolute inset-0 h-full w-full" aria-hidden>
+          <motion.line x1="79.5%" y1="72%" x2="94%" y2="79%" stroke="var(--det-red)" strokeWidth="1" strokeDasharray="4 4" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ delay: 2.6, duration: 1 }} />
+        </svg>
       </div>
       <div className="pointer-events-none absolute inset-0 z-0 bg-black/75 backdrop-blur-[1px]" />
 
@@ -103,20 +97,19 @@ function Hero() {
           <div dir="ltr" className="mb-3 inline-block bg-det-magenta px-1.5 font-mono text-xs font-semibold leading-5 text-ink">
             ⚠ {t("Golden Hours protocol", "بروتوكول الساعات الذهبية")}
           </div>
-          <h1 className="break-words text-4xl font-extrabold leading-[0.92] tracking-tighter xl:text-5xl">
-            <span className="mb-2 block text-sm font-bold tracking-normal text-primary sm:text-base">{t("VisionTrack AI — AI-assisted missing-person search", "VisionTrack AI — بحث مدعوم بالذكاء الاصطناعي عن المفقودين")}</span>
+          <h1 className="break-words text-[clamp(3.25rem,6.2vw,5.5rem)] font-extrabold leading-[1.02] tracking-[-0.03em]">
+            <span className="mb-5 block text-lg font-bold tracking-normal text-primary sm:text-xl">{t("VisionTrack AI — AI-assisted missing-person search", "VisionTrack AI — بحث مدعوم بالذكاء الاصطناعي عن المفقودين")}</span>
             {t("Every Minute", "كل دقيقة")}<br /><span className="hand-underline">{t("Counts.", "تُحدث فارقًا.")}</span>
           </h1>
-          <p className="mt-3 max-w-xl text-base font-medium text-foreground/80 sm:text-lg">
+          <p className="mt-6 max-w-2xl text-lg font-medium text-foreground/80 sm:text-xl">
             {t("AI-powered computer vision to find missing persons during the Golden Hours.", "نظام رؤية حاسوبية يساعد في العثور على المفقودين خلال الساعات الأولى الحاسمة.")}
           </p>
-          <div className="mt-5 flex flex-col gap-2 sm:mt-6 sm:flex-row">
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <Link to="/demo" className={`${btnClass("primary", "lg")} w-full sm:w-auto`}>{t("Launch Live Demo", "جرّب العرض الحي")}</Link>
             <Link to="/report" className={`${btnClass("outline", "lg")} w-full sm:w-auto`}>{t("Try the Report Demo", "جرّب نموذج البلاغ التجريبي")}</Link>
           </div>
-          <p className="mt-2 max-w-xl text-sm text-muted-foreground">{t("Demo only: reports are not sent to our team or the authorities. For a real emergency in Egypt, call the police on 122.", "للعرض التجريبي فقط: لا تُرسَل البلاغات إلى فريقنا أو السلطات. في حالات الطوارئ الحقيقية في مصر، اتصل بالشرطة على الرقم 122.")}</p>
+          <p className="mt-4 max-w-2xl text-sm text-muted-foreground">{t("Demo only: reports are not sent to our team or the authorities. For a real emergency in Egypt, call the police on 122.", "للعرض التجريبي فقط: لا تُرسَل البلاغات إلى فريقنا أو السلطات. في حالات الطوارئ الحقيقية في مصر، اتصل بالشرطة على الرقم 122.")}</p>
         </motion.div>
-        <HudText className="mt-4 sm:mt-5" lines={["SYSTEM STATUS: ONLINE", `ACCURACY: ${n.acc}%`, `CAMERAS: ${n.cams} ACTIVE`, `FRAMES: ${n.frames.toLocaleString("en")}`, "MODEL: VISIONTRACK v2"]} />
       </div>
     </section>
   );
