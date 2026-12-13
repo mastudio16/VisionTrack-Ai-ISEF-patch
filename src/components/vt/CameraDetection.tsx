@@ -407,57 +407,19 @@ function getFrameDimensions(source: VisionInput) {
   return { width: source.width, height: source.height };
 }
 
-function syncOverlayCanvasGeometry(
-  stage: HTMLDivElement,
-  source: VisionInput,
-  canvas: HTMLCanvasElement,
-) {
+function syncOverlayCanvasGeometry(source: VisionInput, canvas: HTMLCanvasElement) {
   const { width, height } = getFrameDimensions(source);
-  const stageRect = stage.getBoundingClientRect();
-  const sourceRect = source.getBoundingClientRect();
-  const renderedWidth = sourceRect.width || stage.clientWidth;
-  const renderedHeight = sourceRect.height || stage.clientHeight;
-  if (width <= 0 || height <= 0 || renderedWidth <= 0 || renderedHeight <= 0) return;
-
-  const fit = getComputedStyle(source).objectFit;
-  let scaleX = renderedWidth / width;
-  let scaleY = renderedHeight / height;
-  if (fit !== "fill") {
-    const containScale = Math.min(scaleX, scaleY);
-    const scale = fit === "cover"
-      ? Math.max(scaleX, scaleY)
-      : fit === "none"
-        ? 1
-        : fit === "scale-down"
-          ? Math.min(1, containScale)
-          : containScale;
-    scaleX = scale;
-    scaleY = scale;
-  }
-  const contentWidth = width * scaleX;
-  const contentHeight = height * scaleY;
-  const [horizontalPosition = "50%", verticalPosition = "50%"] = getComputedStyle(source).objectPosition.split(" ");
-  const positionOffset = (remaining: number, position: string) => {
-    if (position === "left" || position === "top") return 0;
-    if (position === "right" || position === "bottom") return remaining;
-    if (position === "center") return remaining / 2;
-    if (position.endsWith("%")) return remaining * Number.parseFloat(position) / 100;
-    if (position.endsWith("px")) return Number.parseFloat(position);
-    return remaining / 2;
-  };
-  const offsetX = sourceRect.left - stageRect.left - stage.clientLeft
-    + positionOffset(renderedWidth - contentWidth, horizontalPosition);
-  const offsetY = sourceRect.top - stageRect.top - stage.clientTop
-    + positionOffset(renderedHeight - contentHeight, verticalPosition);
-
-  canvas.style.left = `${offsetX}px`;
-  canvas.style.top = `${offsetY}px`;
-  canvas.style.width = `${contentWidth}px`;
-  canvas.style.height = `${contentHeight}px`;
+  if (width <= 0 || height <= 0) return;
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
   }
+}
+
+function isHighPerformanceDesktop() {
+  return typeof navigator !== "undefined"
+    && navigator.hardwareConcurrency >= 4
+    && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 }
 
 function isFrameReady(source: VisionInput) {
@@ -471,7 +433,7 @@ function detectDeviceTier(): DeviceTier {
   const nav = navigator as Navigator & { deviceMemory?: number };
   const mobileUserAgent = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent);
   const cores = nav.hardwareConcurrency || 0;
-  if (cores >= 4 && !mobileUserAgent) return 1;
+  if (isHighPerformanceDesktop()) return 1;
   const touchTablet = nav.maxTouchPoints > 0 && window.innerWidth < 1024;
   const memory = nav.deviceMemory ?? (cores >= 8 ? 8 : cores >= 6 ? 6 : 4);
   const probe = document.createElement("canvas");
@@ -780,7 +742,7 @@ export function CameraDetection() {
       const source = activeSourceRef.current
         ?? (cameraSource === "local" ? videoRef.current : imageRef.current);
       if (!source) return;
-      syncOverlayCanvasGeometry(stage, source, canvas);
+      syncOverlayCanvasGeometry(source, canvas);
     };
 
     syncVideoCanvasGeometry();
@@ -1251,21 +1213,13 @@ export function CameraDetection() {
         videoRef.current.pause();
         videoRef.current.srcObject = null;
       }
-      const requestedSize = performanceMode === "AUTO"
-        ? deviceTier === 1
-          ? { width: 1280, height: 720 }
-          : deviceTier === 2
-            ? { width: 854, height: 480 }
-            : { width: 480, height: 360 }
-        : performanceMode === "LITE"
-          ? { width: 480, height: 360 }
-          : captureResolution === "1280x720"
-            ? { width: 1280, height: 720 }
-            : { width: 640, height: 480 };
+      const requestedSize = captureResolution === "1280x720"
+        ? { width: 1280, height: 720 }
+        : { width: 640, height: 480 };
       const videoConstraints: MediaTrackConstraints = {
         ...(!touchMobile && deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: requestedFacingMode } }),
-        width: { ideal: requestedSize.width },
-        height: { ideal: requestedSize.height },
+        width: { exact: requestedSize.width },
+        height: { exact: requestedSize.height },
       };
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
@@ -1356,7 +1310,7 @@ export function CameraDetection() {
       if (requestId === cameraRequestIdRef.current) isStartingRef.current = false;
       if (cameraStartControllerRef.current === cameraController) cameraStartControllerRef.current = null;
     }
-  }, [cameraSource, captureResolution, deviceId, deviceTier, esp32Url, facingMode, performanceMode, runCameraPreflight, startVisionSession, t, touchMobile, updateCamera]);
+  }, [cameraSource, captureResolution, deviceId, esp32Url, facingMode, runCameraPreflight, startVisionSession, t, touchMobile, updateCamera]);
 
   const flipCamera = useCallback(() => {
     if (cameraSource !== "local") return;
@@ -1385,7 +1339,7 @@ export function CameraDetection() {
     const faceInputWidth = 160;
 
     const syncCanvasGeometry = () => {
-      syncOverlayCanvasGeometry(stage, source, canvas);
+      syncOverlayCanvasGeometry(source, canvas);
     };
 
     const observer = new ResizeObserver(syncCanvasGeometry);
@@ -1433,13 +1387,10 @@ export function CameraDetection() {
         samples.push(elapsed);
         if (samples.length > 15) samples.shift();
         const average = samples.reduce((sum, value) => sum + value, 0) / samples.length;
-        const nav = navigator as Navigator & { deviceMemory?: number };
-        const desktopBrowser = (nav.hardwareConcurrency || 0) >= 4
-          && !/Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent);
         if (
           performanceMode === "AUTO"
           && average > 55
-          && !desktopBrowser
+          && !isHighPerformanceDesktop()
           && deviceTier < 3
           && performance.now() - lastTierDowngradeAtRef.current >= 5000
         ) {
@@ -2069,7 +2020,7 @@ export function CameraDetection() {
           performanceMode === "AUTO"
           && nextFps < 22
           && watchdogFrameCountRef.current > 30
-          && !((navigator.hardwareConcurrency || 0) >= 4 && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
+          && !isHighPerformanceDesktop()
           && deviceTier < 3
           && now - lastTierDowngradeAtRef.current >= 5000
         ) {
@@ -2257,9 +2208,7 @@ export function CameraDetection() {
       const size = getFrameDimensions(source);
       return size.width && size.height ? `${size.width}x${size.height}` : "CONNECTING";
     })()
-    : performanceMode === "AUTO"
-      ? deviceTier === 1 ? "1280x720" : deviceTier === 2 ? "854x480" : "480x360"
-      : performanceMode === "LITE" ? "480x360" : captureResolution;
+    : captureResolution;
 
   return (
     <div className="fixed inset-x-0 top-14 bottom-0 z-30 grid min-w-0 max-w-full grid-cols-1 grid-rows-[auto_auto_auto] items-start overflow-x-hidden overflow-y-auto bg-[#121212] text-foreground lg:top-16 lg:grid-rows-1 lg:grid-cols-[minmax(220px,260px)_minmax(0,1fr)_minmax(240px,300px)] lg:items-stretch lg:overflow-hidden">
@@ -2431,6 +2380,11 @@ export function CameraDetection() {
                   const video = videoRef.current;
                   if (video && video.readyState >= 2) setSourceReady(true);
                 }}
+                onLoadedMetadata={() => {
+                  const video = videoRef.current;
+                  const canvas = canvasRef.current;
+                  if (video && canvas) syncOverlayCanvasGeometry(video, canvas);
+                }}
                 onPlaying={() => {
                   const video = videoRef.current;
                   if (video && video.readyState >= 2 && !video.paused) {
@@ -2469,7 +2423,7 @@ export function CameraDetection() {
                 }}
                 className={`absolute inset-0 h-full w-full object-contain ${cameraSource === "esp32" ? "" : "hidden"} ${mirror ? "-scale-x-100" : ""}`}
               />
-              <canvas ref={canvasRef} className="pointer-events-none absolute z-10" />
+              <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain" />
               {preflightVisible && (
                 <div className="absolute inset-0 z-30 grid place-items-center bg-[#0D0D0D]/95 p-4">
                   <div className="w-full max-w-sm border border-[#F5B727]/40 bg-[#141414] p-4 shadow-xl">
@@ -2513,7 +2467,7 @@ export function CameraDetection() {
             </div>
           </div>
 
-        <div className="grid min-h-14 shrink-0 grid-cols-2 border-t border-[#2A2A2A] bg-[#141414] sm:grid-cols-4 lg:grid-cols-8">
+        <div className="grid min-h-14 shrink-0 grid-cols-2 border-t border-[#2A2A2A] bg-[#141414] sm:grid-cols-4 lg:grid-cols-4 2xl:grid-cols-8">
           {[
             ["RENDER FPS", `${fps} FPS`],
             ["LATENCY", `${latency} ms`],
@@ -2524,9 +2478,9 @@ export function CameraDetection() {
             ["TENSORS", String(tensorCount)],
             ["CANVAS DRAWN", canvasDrawn ? `YES · ${canvasDrawCount}` : "NO"],
           ].map(([label, value]) => (
-            <div key={label} className="grid content-center border-e border-b border-[#2A2A2A] px-1.5 py-1 last:border-e-0 sm:px-2 lg:border-b-0 lg:px-3">
-              <span className={`${mono} text-muted-foreground`}>{label}</span>
-              <span className={`${mono} mt-1 text-sm text-[#F5B727]`}>{value}</span>
+            <div key={label} className="grid min-w-0 content-center border-e border-b border-[#2A2A2A] px-1.5 py-1 last:border-e-0 sm:px-2 lg:px-3 2xl:border-b-0">
+              <span className={`${mono} truncate text-muted-foreground`}>{label}</span>
+              <span className={`${mono} mt-1 truncate text-sm text-[#F5B727]`}>{value}</span>
             </div>
           ))}
         </div>
