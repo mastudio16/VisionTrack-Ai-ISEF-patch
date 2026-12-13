@@ -9,7 +9,7 @@ import { NoteBell } from "./OpsBar";
 import { useAuth } from "@/lib/auth";
 
 export function Navbar() {
-  const { t, lang, setLang } = useLang();
+  const { t, lang } = useLang();
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const links = [
@@ -54,9 +54,6 @@ export function Navbar() {
             </Link>
           )}
           <div className="hidden 2xl:block"><NoteBell /></div>
-          <button onClick={() => setLang(lang === "en" ? "ar" : "en")} className={`${btnClass("outline", "sm")} shrink-0 whitespace-nowrap px-2 py-1.5 text-[10px] xl:px-2`} aria-label="Toggle language">
-            {lang === "en" ? "عربي" : "EN"}
-          </button>
           <button className="grid h-9 w-9 shrink-0 place-items-center border border-border lg:hidden" onClick={() => setOpen(!open)} aria-label={t("Menu", "القائمة")} aria-expanded={open}>
             {open ? <X /> : <Menu />}
           </button>

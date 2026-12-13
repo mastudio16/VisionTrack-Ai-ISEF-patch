@@ -84,25 +84,17 @@ function Hero() {
   const { t } = useLang();
   const n = useTicker();
   const boxes = [
-    { label: "person", conf: 91, x: 66, y: 14, w: 5, h: 18 },
-    { label: "person", conf: 76, x: 77, y: 28, w: 5, h: 18 },
-    { label: "person", conf: 62, x: 88, y: 18, w: 5, h: 17 },
-    { label: "person", conf: 42, x: 70, y: 76, w: 5, h: 17 },
-    { label: "person", conf: 88, x: 82, y: 62, w: 5, h: 18 },
-    { label: "person", conf: 33, x: 92, y: 44, w: 5, h: 17 },
+    { label: "person", conf: 93, x: 66, y: 24, w: 5, h: 18 },
+    { label: "person", conf: 73, x: 76, y: 36, w: 5, h: 18 },
+    { label: "person", conf: 61, x: 88, y: 25, w: 5, h: 17 },
+    { label: "person", conf: 88, x: 80, y: 72, w: 5, h: 18 },
   ];
 
   return (
     <section className="relative isolate min-h-[calc(100dvh-56px)] lg:min-h-[calc(100dvh-65px)] scanlines">
       <MediaCycle layers={HERO_LAYERS} className="pointer-events-none z-[-2] contrast-[0.9]" />
-      <div className="pointer-events-none absolute inset-0 z-[-1] hidden opacity-15 sm:block">
-        {boxes.map((b, i) => <DetectionBox key={i} {...b} confidence={b.conf} color="yellow" jitter delay={1 + i * 0.2} />)}
-        <DetectionBox label="POTENTIAL MATCH" confidence={87} color="red" x={74} y={46} w={5.5} h={19} delay={2.2} alert />
-        <svg className="absolute inset-0 h-full w-full" aria-hidden>
-          <motion.line x1="79.5%" y1="48%" x2="94%" y2="52%" stroke="var(--det-red)" strokeWidth="1" strokeDasharray="4 4" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ delay: 2.6, duration: 1 }} />
-          <motion.line x1="74%" y1="65%" x2="87%" y2="70%" stroke="var(--det-yellow)" strokeOpacity="0.5" strokeWidth="1" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ delay: 2.7, duration: 1 }} />
-
-        </svg>
+      <div className="pointer-events-none absolute inset-0 z-[-1] hidden sm:block">
+        {boxes.map((b, i) => <DetectionBox key={i} {...b} confidence={b.conf} color="yellow" delay={1 + i * 0.2} />)}
       </div>
       <div className="pointer-events-none absolute inset-0 z-0 bg-black/75 backdrop-blur-[1px]" />
 
